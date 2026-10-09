@@ -34,7 +34,7 @@ mkdir -p "$SCRIPTS_DIR"
 chown -R www-data:www-data "$SCRIPTS_DIR" 2>/dev/null || true
 chmod 775 "$SCRIPTS_DIR"
 
-# Sumber script: API (butuh API key) dengan fallback ke GitHub.
+# Sumber script: API Lovable (butuh API key) dengan fallback ke GitHub.
 # API key bisa diberikan lewat env PROTECT_API_KEY sebelum menjalankan installer:
 #   PROTECT_API_KEY="jhy_xxx" bash installmaster.sh
 API_BASE="${PROTECT_API_BASE:-https://hzgavthvdnlrihdrigyt.supabase.co/functions/v1/download}"
@@ -138,6 +138,10 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Mencegah penghapusan server oleh admin selain ID 1",
             "marker": "PROTEKSI_JHONALEY",
             "target_file": "app/Services/Servers/ServerDeletionService.php",
+            "extra_files": [
+                "app/Models/Server.php",
+                "app/Http/Controllers/Api/Application/Servers/ServerController.php"
+            ],
             "enabled": false
         },
         "protect2": {
@@ -145,6 +149,7 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Melindungi data user dari penghapusan dan modifikasi oleh admin lain",
             "marker": "PROTEKSI_JHONALEY",
             "target_file": "app/Http/Controllers/Admin/UserController.php",
+            "extra_files": ["resources/views/admin/users/index.blade.php"],
             "enabled": false
         },
         "protect3": {
@@ -168,7 +173,9 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "target_file": "app/Http/Controllers/Admin/Nests/NestController.php",
             "extra_files": [
                 "app/Http/Controllers/Admin/Nests/EggController.php",
-                "resources/views/partials/admin/sidebar.blade.php"
+                "resources/views/partials/admin/sidebar.blade.php",
+                "resources/views/layouts/admin.blade.php",
+                "resources/views/layouts/app.blade.php"
             ],
             "enabled": false
         },
@@ -239,6 +246,11 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Sembunyikan menu Nodes dari sidebar dan blokir akses halaman Nodes selain ID 1",
             "marker": "PROTEKSI_JHONALEY",
             "target_file": "app/Http/Controllers/Admin/Nodes/NodeController.php",
+            "extra_files": [
+                "app/Http/Controllers/Admin/Nodes/NodeViewController.php",
+                "resources/views/layouts/admin.blade.php",
+                "resources/views/partials/admin/sidebar.blade.php"
+            ],
             "enabled": false
         },
         "protect12b": {
@@ -253,6 +265,7 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Blokir akses/ubah data admin ID 1 lewat Application API (form request + middleware)",
             "marker": "PROTEKSI_JHONALEY_APPUSER",
             "target_file": "app/Http/Controllers/Api/Application/Users/UserController.php",
+            "extra_files": ["app/Http/Kernel.php"],
             "enabled": false
         },
         "protect12d": {
@@ -260,6 +273,7 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Blokir buat/lihat API key atas nama User ID 1",
             "marker": "PROTEKSI_JHONALEY_APIKEY",
             "target_file": "app/Http/Controllers/Admin/ApiController.php",
+            "extra_files": ["resources/views/admin/api/index.blade.php"],
             "enabled": false
         },
         "protect12e": {
@@ -267,6 +281,10 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Sembunyikan menu Locations dari sidebar dan blokir aksesnya selain ID 1",
             "marker": "PROTEKSI_JHONALEY",
             "target_file": "app/Http/Controllers/Admin/LocationController.php",
+            "extra_files": [
+                "resources/views/layouts/admin.blade.php",
+                "resources/views/partials/admin/sidebar.blade.php"
+            ],
             "enabled": false
         },
         "protect13a": {
@@ -274,6 +292,10 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
             "description": "Sembunyikan menu Application API dari sidebar selain ID 1",
             "marker": "PROTEKSI_JHONALEY_APPAPI_MENU",
             "target_file": "resources/views/layouts/admin.blade.php",
+            "extra_files": [
+                "resources/views/partials/admin/sidebar.blade.php",
+                "resources/views/layouts/app.blade.php"
+            ],
             "enabled": false
         },
         "protect13b": {
@@ -293,8 +315,16 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
         "protect14": {
             "name": "Anti Create/Delete Admin Panel",
             "description": "Selain Admin ID 1 tidak bisa create admin/root_admin atau delete user/admin panel; jalur API/bot/panel.js diblokir",
-            "marker": "PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3",
+            "marker": "PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5",
             "target_file": "app/Http/Controllers/Admin/UserController.php",
+            "extra_files": [
+                "app/Http/Controllers/Api/Application/Users/UserController.php",
+                "app/Http/Controllers/Api/Client/Users/UserController.php",
+                "app/Services/Users/UserCreationService.php",
+                "app/Services/Users/UserUpdateService.php",
+                "app/Services/Users/UserDeletionService.php",
+                "app/Models/User.php"
+            ],
             "enabled": false
         }
     }
@@ -343,28 +373,99 @@ find "$PANEL_DIR/resources/views/" -type f -name "*.blade.php" -exec chmod 664 {
 find "$PANEL_DIR/resources/views/" -type d -exec chmod 775 {} \; 2>/dev/null || true
 echo "✅ Semua layout files sekarang writable oleh www-data"
 
-# Setup sudoers agar www-data bisa jalankan script proteksi sebagai root
+# Fixed root-owned launcher: compatible with sudo and sudo-rs (no argument globs).
+# Existing web-owned wrapper scripts retain the current execution model.
+PROTECT_RUNNER="/usr/local/sbin/pterodactyl-protect-runner"
 SUDOERS_FILE="/etc/sudoers.d/pterodactyl-protect"
-if [ ! -f "$SUDOERS_FILE" ] || ! grep -q "/usr/bin/cp" "$SUDOERS_FILE" 2>/dev/null; then
-  echo "🔧 Menambahkan sudoers entry untuk www-data..."
-  cat > "$SUDOERS_FILE" << 'SUDOEOF'
-# Pterodactyl Protect Manager - Allow www-data to run protect scripts and file ops as root
-www-data ALL=(root) NOPASSWD: /usr/bin/bash /var/www/pterodactyl/storage/app/protect-scripts/*.sh
-www-data ALL=(root) NOPASSWD: /bin/bash /var/www/pterodactyl/storage/app/protect-scripts/*.sh
-www-data ALL=(root) NOPASSWD: /usr/bin/bash /var/www/pterodactyl/storage/app/protect-scripts/run-*.sh
-www-data ALL=(root) NOPASSWD: /bin/bash /var/www/pterodactyl/storage/app/protect-scripts/run-*.sh
-www-data ALL=(root) NOPASSWD: /bin/cp /var/www/pterodactyl/*
-www-data ALL=(root) NOPASSWD: /usr/bin/cp /var/www/pterodactyl/*
-www-data ALL=(root) NOPASSWD: /bin/chown www-data\:www-data /var/www/pterodactyl/*
-www-data ALL=(root) NOPASSWD: /usr/bin/chown www-data\:www-data /var/www/pterodactyl/*
-www-data ALL=(root) NOPASSWD: /bin/chmod 664 /var/www/pterodactyl/*
-www-data ALL=(root) NOPASSWD: /usr/bin/chmod 664 /var/www/pterodactyl/*
-SUDOEOF
-  chmod 440 "$SUDOERS_FILE"
-  echo "✅ Sudoers entry ditambahkan: $SUDOERS_FILE"
-else
-  echo "⚠️ Sudoers entry sudah ada, skip..."
+VISUDO="$(command -v visudo || true)"
+if [ -z "$VISUDO" ] && [ -x /usr/sbin/visudo ]; then VISUDO=/usr/sbin/visudo; fi
+if [ -z "$VISUDO" ]; then
+  echo "❌ visudo tidak tersedia. Pasang paket sudo lalu jalankan ulang installer sebagai root."
+  exit 1
 fi
+mkdir -p /usr/local/sbin /etc/sudoers.d
+RUNNER_TMP=$(mktemp /usr/local/sbin/.protect-runner.XXXXXX)
+cat > "$RUNNER_TMP" << 'RUNNEREOF'
+#!/bin/bash
+set -euo pipefail
+PANEL=/var/www/pterodactyl
+SCRIPTS="$PANEL/storage/app/protect-scripts"
+fail() { echo "Protect Manager: operasi atau path tidak diizinkan" >&2; exit 1; }
+regular_path() {
+    [ -f "$1" ] && [ ! -L "$1" ] || fail
+    realpath -e -- "$1"
+}
+panel_file() {
+    local path
+    path=$(regular_path "$1") || return 1
+    case "$path" in
+        "$PANEL"/app/*|"$PANEL"/resources/views/*|"$PANEL"/routes/*) printf '%s\n' "$path" ;;
+        *) fail ;;
+    esac
+}
+[ "$#" -ge 1 ] || fail
+operation="$1"
+shift
+case "$operation" in
+    run)
+        [ "$#" -eq 1 ] || fail
+        wrapper=$(regular_path "$1")
+        [ "$(dirname "$wrapper")" = "$SCRIPTS" ] || fail
+        case "$(basename "$wrapper")" in run-*.sh) ;; *) fail ;; esac
+        cd "$PANEL"
+        exec /bin/bash "$wrapper"
+        ;;
+    copy)
+        [ "$#" -eq 2 ] || fail
+        source=$(regular_path "$1")
+        target=$(panel_file "$2")
+        case "$source" in
+            "$PANEL"/app/*.bak_*|"$PANEL"/resources/views/*.bak_*|"$PANEL"/routes/*.bak_*|"$SCRIPTS"/pm_strip_*) ;;
+            *) fail ;;
+        esac
+        cp -- "$source" "$target"
+        chown www-data:www-data -- "$target"
+        chmod 664 -- "$target"
+        ;;
+    permissions)
+        [ "$#" -eq 1 ] || fail
+        target=$(panel_file "$1")
+        chown www-data:www-data -- "$target"
+        chmod 664 -- "$target"
+        ;;
+    remove)
+        [ "$#" -eq 1 ] || fail
+        target=$(regular_path "$1")
+        case "$target" in
+            "$PANEL"/app/Http/Middleware/ProtectAdminUser.php|"$PANEL"/app/Http/Middleware/ProtectAdminOneApi.php) ;;
+            "$PANEL"/storage/protect-installed/*)
+                [ "$(dirname "$target")" = "$PANEL/storage/protect-installed" ] || fail ;;
+            *) fail ;;
+        esac
+        rm -f -- "$target"
+        ;;
+    *) fail ;;
+esac
+RUNNEREOF
+bash -n "$RUNNER_TMP"
+chown root:root "$RUNNER_TMP"
+chmod 755 "$RUNNER_TMP"
+SUDOERS_TMP=$(mktemp /etc/sudoers.d/.pterodactyl-protect.XXXXXX)
+cat > "$SUDOERS_TMP" << 'SUDOEOF'
+# Arguments are validated by the root-owned Protect Manager launcher.
+www-data ALL=(root) NOPASSWD: /usr/local/sbin/pterodactyl-protect-runner
+SUDOEOF
+chown root:root "$SUDOERS_TMP"
+chmod 440 "$SUDOERS_TMP"
+if ! "$VISUDO" -cf "$SUDOERS_TMP"; then
+    rm -f "$SUDOERS_TMP" "$RUNNER_TMP"
+    echo "❌ Aturan sudo tidak valid; aturan lama tidak diubah."
+    exit 1
+fi
+# Always replace the old rules, including installations previously skipped.
+mv -f "$RUNNER_TMP" "$PROTECT_RUNNER"
+mv -f "$SUDOERS_TMP" "$SUDOERS_FILE"
+echo "✅ Aturan sudo Protect Manager diperbarui dan lolos validasi"
 
 echo "✅ BAGIAN 1 SELESAI"
 
@@ -872,7 +973,7 @@ SCRIPT_INSTALLPROTECT13_SH,
         $output = [];
         $returnVar = 0;
         $command = sprintf(
-            'cd %s && sudo /bin/bash %s 2>&1',
+            'cd %s && sudo -n /usr/local/sbin/pterodactyl-protect-runner run %s 2>&1',
             escapeshellarg($this->panelDir),
             escapeshellarg($wrapperFile)
         );
@@ -964,7 +1065,7 @@ $runProtectedScript = function (string $scriptFile, array $config, string $prote
 
     $output = [];
     $returnVar = 0;
-    exec('cd ' . escapeshellarg($panelDir) . ' && sudo /bin/bash ' . escapeshellarg($wrapperFile) . ' 2>&1', $output, $returnVar);
+    exec('cd ' . escapeshellarg($panelDir) . ' && sudo -n /usr/local/sbin/pterodactyl-protect-runner run ' . escapeshellarg($wrapperFile) . ' 2>&1', $output, $returnVar);
     @unlink($wrapperFile);
 
     return [$output, $returnVar];
@@ -1062,13 +1163,35 @@ PHPJOB;
     /**
      * Cek apakah proteksi sudah terinstall dengan memeriksa marker di file target
      */
+    private function stampFile(string $key): string
+    {
+        return $this->panelDir . '/storage/protect-installed/' . $key;
+    }
+
+    private function writeInstallStamp(string $key): void
+    {
+        try {
+            $stampDir = dirname($this->stampFile($key));
+            if (!File::isDirectory($stampDir)) {
+                File::makeDirectory($stampDir, 0775, true, true);
+            }
+
+            File::put($this->stampFile($key), date('c'));
+            @chmod($this->stampFile($key), 0664);
+        } catch (\Exception $e) {
+            // Dispatcher root juga menulis stamp; kegagalan sinkronisasi status
+            // tidak boleh mengubah instalasi yang sebenarnya sukses menjadi 500.
+        }
+    }
+
     private function checkInstalled($protectionKey, $protection)
     {
-        // Hormati flag enabled di config — jika sudah di-uninstall via panel,
-        // anggap tidak terinstall meskipun masih ada sisa marker di file lain.
-        if (array_key_exists('enabled', $protection) && $protection['enabled'] === false) {
-            return false;
+        // Stamp file ditulis oleh installprotect.sh setiap modul sukses dijalankan.
+        // Ini sumber kebenaran utama, meskipun config lama masih bernilai false.
+        if (File::exists($this->stampFile($protectionKey))) {
+            return true;
         }
+
 
         $containsAny = function (string $relativePath, array $needles): bool {
             $fullPath = $this->panelDir . '/' . ltrim($relativePath, '/');
@@ -1177,7 +1300,7 @@ PHPJOB;
             case 'protect12a':
                 return $containsAny('resources/views/layouts/admin.blade.php', ['PROTEKSI_NODES_SIDEBAR'])
                     || $containsAny('resources/views/partials/admin/sidebar.blade.php', ['PROTEKSI_NODES_SIDEBAR'])
-                    || $containsAny('app/Http/Controllers/Admin/Nodes/NodeViewController.php', ['PROTEKSI_JHONALEY']);
+                    || $containsAny('app/Http/Controllers/Admin/Nodes/NodeViewController.php', ['PROTEKSI_JHONALEY_NODES_ACCESS', 'PROTEKSI_JHONALEY']);
 
             case 'protect12b':
                 return $containsAny('app/Http/Controllers/Api/Client/AccountController.php', ['PROTEKSI_JHONALEY_ACCOUNT']);
@@ -1206,10 +1329,10 @@ PHPJOB;
                 return $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_API_ROOTADMIN']);
 
             case 'protect14':
-                return $containsAny('app/Http/Controllers/Admin/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
-                    || $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
-                    || $containsAny('app/Services/Users/UserDeletionService.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3'])
-                    || $containsAny('app/Models/User.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD_V2_PANELJS_API', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD']);
+                return $containsAny('app/Http/Controllers/Admin/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
+                    || $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
+                    || $containsAny('app/Services/Users/UserDeletionService.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1'])
+                    || $containsAny('app/Models/User.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD_V2_PANELJS_API', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD']);
         }
 
         $targetFile = $this->panelDir . '/' . $protection['target_file'];
@@ -1287,6 +1410,9 @@ PHPJOB;
         [$output, $returnVar] = $this->runProtectedScript($scriptFile, $config, $key);
 
         $config['protections'][$key]['enabled'] = ($returnVar === 0);
+        if ($returnVar === 0) {
+            $this->writeInstallStamp($key);
+        }
         $this->saveConfig($config);
 
         // Re-inject sidebar Protect Manager jika hilang setelah install script
@@ -1324,7 +1450,7 @@ PHPJOB;
         $this->fixLayoutPermissions();
         $this->queueLaravelCacheClear();
 
-        if ($res['restored'] === 0 && !empty($res['errors'])) {
+        if (!empty($res['errors'])) {
             return redirect()->route('admin.protect-manager')->with('error', '❌ Gagal restore: ' . implode(', ', $res['errors']));
         }
 
@@ -1345,15 +1471,18 @@ PHPJOB;
         }
 
         $results = [];
-        foreach ($selected as $key) {
+        // Lepas dengan urutan terbalik dari instalasi. Beberapa fitur berbagi
+        // file yang sama; urutan terbalik mencegah backup fitur terakhir
+        // menghidupkan kembali fitur yang sudah dilepas lebih dulu.
+        foreach (array_reverse($selected) as $key) {
             if (!isset($config['protections'][$key])) continue;
             if (!$this->checkInstalled($key, $config['protections'][$key])) continue;
 
             $res = $this->restoreProtection($key, $config);
-            if ($res['restored'] > 0) {
-                $results[] = "✅ {$res['name']}: {$res['restored']} file di-restore";
-            } elseif (!empty($res['errors'])) {
+            if (!empty($res['errors'])) {
                 $results[] = "❌ {$res['name']}: " . implode(', ', $res['errors']);
+            } elseif ($res['restored'] > 0) {
+                $results[] = "✅ {$res['name']}: {$res['restored']} file di-restore";
             } else {
                 $results[] = "⚠️ {$res['name']}: tidak ada backup ditemukan";
             }
@@ -1372,6 +1501,266 @@ PHPJOB;
     }
 
     /**
+     * Daftar marker milik satu proteksi (untuk pembersihan menyeluruh saat uninstall).
+     */
+    private function markersFor(string $key, array $prot): array
+    {
+        $extra = [
+            'protect1'   => ['PROTEKSI_JHONALEY_SERVER_DELETE'],
+            'protect2'   => ['PROTEKSI_JHONALEY_USER'],
+            'protect3'   => ['PROTEKSI_JHONALEY_LOCATION'],
+            'protect4'   => ['PROTEKSI_JHONALEY_NODE'],
+            'protect12a' => ['PROTEKSI_NODES_SIDEBAR', 'PROTEKSI_JHONALEY_NODES_ACCESS'],
+            'protect12b' => ['PROTEKSI_JHONALEY_ACCOUNT'],
+            'protect12c' => ['PROTEKSI_JHONALEY_APPUSER', 'PROTEKSI_JHONALEY_MIDDLEWARE', 'PROTEKSI_JHONALEY_FORMREQ', 'ProtectAdminUser'],
+            'protect12d' => ['PROTEKSI_JHONALEY_APIKEY', 'PROTEKSI_JHONALEY_APIKEY_BLADE'],
+            'protect12e' => ['PROTEKSI_LOCATIONS_SIDEBAR', 'PROTEKSI_JHONALEY_LOCATION'],
+            'protect13a' => ['PROTEKSI_JHONALEY_APPAPI_MENU'],
+            'protect13b' => ['PROTEKSI_JHONALEY_APPAPI_BLOCK'],
+            'protect13c' => ['PROTEKSI_JHONALEY_API_ROOTADMIN'],
+            'protect5a'  => ['PROTEKSI_NESTS_SIDEBAR'],
+            'protect5b'  => ['BRANDING_JHONALEY'],
+            'protect5c'  => ['WELCOME_JHONALEY'],
+            'protect14'  => [
+                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5',
+                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4',
+                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3',
+                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2',
+                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1',
+                'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD_V2_PANELJS_API',
+                'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD',
+                'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API',
+                'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN',
+            ],
+        ];
+
+        if (isset($extra[$key])) {
+            return array_values(array_unique(array_filter($extra[$key])));
+        }
+
+        // Marker generik PROTEKSI_JHONALEY tidak boleh dipakai untuk scan global
+        // karena dimiliki banyak fitur, termasuk Protect Manager sendiri.
+        $marker = (string) ($prot['marker'] ?? '');
+        if ($marker === '' || $marker === 'PROTEKSI_JHONALEY') {
+            return [];
+        }
+
+        return [$marker];
+    }
+
+    /**
+     * Marker yang harus dibersihkan pada file tertentu. Beberapa modul lama
+     * memakai marker umum, jadi marker itu hanya aman dipakai pada file yang
+     * memang dimiliki fitur tersebut dan tidak boleh dipakai untuk scan global.
+     */
+    private function markersForFile(string $key, string $relPath, array $defaultMarkers): array
+    {
+        $markers = $defaultMarkers;
+
+        if ($key === 'protect12a' && strpos($relPath, 'app/Http/Controllers/Admin/Nodes/') === 0) {
+            $markers[] = 'PROTEKSI_JHONALEY';
+        }
+        if ($key === 'protect12e' && $relPath === 'app/Http/Controllers/Admin/LocationController.php') {
+            $markers[] = 'PROTEKSI_JHONALEY';
+        }
+
+        return array_values(array_unique(array_filter($markers)));
+    }
+
+    /**
+     * Restore satu file dari backup terbersih yang tersedia.
+     */
+    private function restoreSingleFile(string $targetFile, array $featureMarkers = []): bool
+    {
+        $dir = dirname($targetFile);
+        $basename = basename($targetFile);
+        $backups = glob($dir . '/' . $basename . '.bak_*');
+        if (empty($backups)) return false;
+
+        // Ambil backup terbaru sebelum fitur ini dipasang. Jangan kembali ke
+        // backup tertua karena bisa menghidupkan versi lama atau menghapus
+        // perubahan/proteksi lain yang tidak dipilih.
+        rsort($backups);
+        $cleanBackup = null;
+        foreach ($backups as $bak) {
+            if (!File::exists($bak)) continue;
+            $bakContent = File::get($bak);
+            $isClean = true;
+            foreach ($featureMarkers as $m) {
+                if (strpos($bakContent, $m) !== false) { $isClean = false; break; }
+            }
+            if ($isClean) { $cleanBackup = $bak; break; }
+        }
+        if (!$cleanBackup) $cleanBackup = $backups[0];
+
+        $cpOutput = [];
+        $cpReturn = 1;
+        exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner copy %s %s 2>&1', escapeshellarg($cleanBackup), escapeshellarg($targetFile)), $cpOutput, $cpReturn);
+        if ($cpReturn === 0) {
+            return true;
+        }
+
+        try {
+            File::copy($cleanBackup, $targetFile);
+            return true;
+        } catch (\Exception $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Buang blok guard berdasarkan marker (dipakai kalau backup bersih tidak ada).
+     */
+    private function stripMarkerLines(string $targetFile, array $markers): bool
+    {
+        if (!File::exists($targetFile)) return false;
+
+        try {
+            $lines = preg_split("/\r?\n/", File::get($targetFile));
+        } catch (\Exception $e) {
+            return false;
+        }
+
+        $out = [];
+        $changed = false;
+        $total = count($lines);
+
+        for ($i = 0; $i < $total; $i++) {
+            $line = $lines[$i];
+            $hit = false;
+            foreach ($markers as $m) {
+                if ($m !== '' && strpos($line, $m) !== false) { $hit = true; break; }
+            }
+
+            if (!$hit) { $out[] = $line; continue; }
+
+            $changed = true;
+            $next = $i + 1;
+
+            // Protect14 menulis marker method lalu marker guard. Lewati semua
+            // komentar marker berurutan sebelum membaca awal blok sebenarnya.
+            while ($next < $total) {
+                $nextIsMarker = false;
+                foreach ($markers as $m) {
+                    if ($m !== '' && strpos($lines[$next], $m) !== false) { $nextIsMarker = true; break; }
+                }
+                if (!$nextIsMarker) break;
+                $next++;
+            }
+
+            // Wrapper Blade: buang @if/@endif terluar tetapi pertahankan isi
+            // menu, sehingga uninstall benar-benar menampilkan menu kembali.
+            if (preg_match('/^\s*@if\b/', $lines[$next] ?? '')) {
+                $depth = 1;
+                for ($j = $next + 1; $j < $total; $j++) {
+                    if (preg_match('/^\s*@if\b/', $lines[$j])) $depth++;
+                    if (preg_match('/^\s*@endif\b/', $lines[$j])) {
+                        $depth--;
+                        if ($depth === 0) { $i = $j; break; }
+                    }
+                    $out[] = $lines[$j];
+                }
+                continue;
+            }
+
+            // Blok @php milik filter Blade API key dibuang seluruhnya.
+            if (preg_match('/^\s*@php\b/', $lines[$next] ?? '')) {
+                for ($j = $next + 1; $j < $total; $j++) {
+                    if (preg_match('/^\s*@endphp\b/', $lines[$j])) { $i = $j; break; }
+                }
+                continue;
+            }
+
+            // Guard controller/service/model berupa if, try, atau method
+            // booted(). Hapus satu blok lengkap dengan menghitung kurung kurawal.
+            if (preg_match('/^\s*(if\b|try\b|(public|protected|private)\s+(static\s+)?function\b)/', $lines[$next] ?? '')) {
+                $depth = 0;
+                $seenBrace = false;
+                for ($j = $next; $j < $total; $j++) {
+                    $depth += substr_count($lines[$j], '{') - substr_count($lines[$j], '}');
+                    if (strpos($lines[$j], '{') !== false) $seenBrace = true;
+                    if ($seenBrace && $depth <= 0) { $i = $j; break; }
+                }
+                continue;
+            }
+
+            $i = $next - 1;
+        }
+
+        if (!$changed) return false;
+
+        $content = implode("\n", $out);
+        $tmp = tempnam($this->scriptsDir, 'pm_strip_');
+        if ($tmp === false) return false;
+        if (@file_put_contents($tmp, $content) === false) { @unlink($tmp); return false; }
+        $rc = 1;
+        exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner copy %s %s 2>&1', escapeshellarg($tmp), escapeshellarg($targetFile)), $o, $rc);
+        if ($rc !== 0) {
+            try { File::put($targetFile, $content); } catch (\Exception $e) { @unlink($tmp); return false; }
+        }
+        @unlink($tmp);
+
+        return true;
+    }
+
+    /**
+     * Cari semua file panel yang masih mengandung marker proteksi ini lalu bersihkan.
+     */
+    private function purgeMarkers(array $markers): int
+    {
+        if (empty($markers)) return 0;
+
+        $dirs = [
+            'app',
+            'resources/views',
+            'routes',
+        ];
+
+        $cleaned = 0;
+        foreach ($dirs as $relDir) {
+            $base = $this->panelDir . '/' . $relDir;
+            if (!is_dir($base)) continue;
+
+            try {
+                $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($base, \FilesystemIterator::SKIP_DOTS));
+            } catch (\Exception $e) {
+                continue;
+            }
+
+            foreach ($it as $file) {
+                if (!$file->isFile()) continue;
+                $path = $file->getPathname();
+                if (strpos($path, '.bak_') !== false) continue;
+                if (substr($path, -4) !== '.php') continue;
+
+                $content = @file_get_contents($path);
+                if ($content === false) continue;
+
+                $hit = false;
+                foreach ($markers as $m) {
+                    if (strpos($content, $m) !== false) { $hit = true; break; }
+                }
+                if (!$hit) continue;
+
+                $done = $this->restoreSingleFile($path, $markers);
+                $after = @file_get_contents($path);
+                $still = false;
+                if ($after !== false) {
+                    foreach ($markers as $m) {
+                        if (strpos($after, $m) !== false) { $still = true; break; }
+                    }
+                }
+                if ($still) {
+                    $done = $this->stripMarkerLines($path, $markers) || $done;
+                }
+                if ($done) $cleaned++;
+            }
+        }
+
+        return $cleaned;
+    }
+
+    /**
      * Restore satu proteksi dari backup. Mengembalikan ['restored','errors','name']
      */
     private function restoreProtection(string $key, array &$config): array
@@ -1382,39 +1771,75 @@ PHPJOB;
             $filesToRestore = array_merge($filesToRestore, $prot['extra_files']);
         }
 
+        // Config lama di server mungkin belum memiliki extra_files. Daftar ini
+        // memastikan seluruh file yang disentuh suatu modul ikut dipulihkan.
+        $ownedFiles = [
+            'protect1' => [
+                'app/Models/Server.php',
+                'app/Http/Controllers/Api/Application/Servers/ServerController.php',
+            ],
+            'protect2' => ['resources/views/admin/users/index.blade.php'],
+            'protect5a' => [
+                'app/Http/Controllers/Admin/Nests/EggController.php',
+                'resources/views/partials/admin/sidebar.blade.php',
+                'resources/views/layouts/admin.blade.php',
+                'resources/views/layouts/app.blade.php',
+            ],
+            'protect12a' => [
+                'app/Http/Controllers/Admin/Nodes/NodeViewController.php',
+                'resources/views/layouts/admin.blade.php',
+                'resources/views/partials/admin/sidebar.blade.php',
+            ],
+            'protect12c' => ['app/Http/Kernel.php'],
+            'protect12d' => ['resources/views/admin/api/index.blade.php'],
+            'protect12e' => [
+                'resources/views/layouts/admin.blade.php',
+                'resources/views/partials/admin/sidebar.blade.php',
+            ],
+            'protect13a' => [
+                'resources/views/partials/admin/sidebar.blade.php',
+                'resources/views/layouts/app.blade.php',
+            ],
+            'protect14' => [
+                'app/Http/Controllers/Api/Application/Users/UserController.php',
+                'app/Http/Controllers/Api/Client/Users/UserController.php',
+                'app/Services/Users/UserCreationService.php',
+                'app/Services/Users/UserUpdateService.php',
+                'app/Services/Users/UserDeletionService.php',
+                'app/Models/User.php',
+            ],
+        ];
+        if (!empty($ownedFiles[$key])) {
+            $filesToRestore = array_merge($filesToRestore, $ownedFiles[$key]);
+        }
+
+        // protect12c memodifikasi semua Form Request user yang tersedia.
+        if ($key === 'protect12c') {
+            $formRequests = glob($this->panelDir . '/app/Http/Requests/Api/Application/Users/*.php') ?: [];
+            foreach ($formRequests as $formRequest) {
+                $filesToRestore[] = ltrim(str_replace($this->panelDir, '', $formRequest), '/');
+            }
+        }
+        $filesToRestore = array_values(array_unique($filesToRestore));
+
         $restoredCount = 0;
         $errors = [];
-        $markers = ['PROTEKSI_JHONALEY', 'BRANDING_JHONALEY', 'WELCOME_JHONALEY', 'PROTEKSI_NESTS_SIDEBAR'];
+        $featureMarkers = $this->markersFor($key, $prot);
 
         foreach ($filesToRestore as $relPath) {
             $targetFile = $this->panelDir . '/' . $relPath;
-            $dir = dirname($targetFile);
-            $basename = basename($targetFile);
-            $backups = glob($dir . '/' . $basename . '.bak_*');
-            if (empty($backups)) continue;
-
-            sort($backups);
-            $cleanBackup = null;
-            foreach ($backups as $bak) {
-                if (!File::exists($bak)) continue;
-                $bakContent = File::get($bak);
-                $isClean = true;
-                foreach ($markers as $m) {
-                    if (strpos($bakContent, $m) !== false) { $isClean = false; break; }
-                }
-                if ($isClean) { $cleanBackup = $bak; break; }
-            }
-            if (!$cleanBackup) $cleanBackup = $backups[0];
-
+            $fileMarkers = $this->markersForFile($key, $relPath, $featureMarkers);
             try {
-                $cmd = sprintf('sudo cp %s %s 2>&1', escapeshellarg($cleanBackup), escapeshellarg($targetFile));
-                exec($cmd, $cpOutput, $cpReturn);
-                if ($cpReturn === 0) {
-                    exec(sprintf('sudo chown www-data:www-data %s 2>&1', escapeshellarg($targetFile)));
-                    exec(sprintf('sudo chmod 664 %s 2>&1', escapeshellarg($targetFile)));
+                $restored = $this->restoreSingleFile($targetFile, $fileMarkers);
+                if ($restored) {
                     $restoredCount++;
-                } else {
-                    File::copy($cleanBackup, $targetFile);
+                    // Backup lama dapat berasal dari instalasi pada detik yang
+                    // sama dan masih membawa guard ini. Pastikan marker fitur
+                    // yang sedang dilepas tidak tersisa setelah restore.
+                    $this->stripMarkerLines($targetFile, $fileMarkers);
+                } elseif ($this->stripMarkerLines($targetFile, $fileMarkers)) {
+                    // Instalasi lama kadang tidak memiliki backup; bersihkan guard
+                    // spesifik fitur agar akses tidak tetap terblokir.
                     $restoredCount++;
                 }
             } catch (\Exception $e) {
@@ -1422,7 +1847,35 @@ PHPJOB;
             }
         }
 
+        // Jangan scan seluruh panel saat uninstall. Marker umum dipakai banyak
+        // fitur dan sebelumnya dapat ikut merestore controller Protect Manager,
+        // yang menyebabkan 500 di tengah request bulk uninstall.
+
+        // Hapus middleware khusus yang dibuat modul API user
+        if (in_array($key, ['protect12c', 'protect14'], true)) {
+            foreach (['ProtectAdminUser.php', 'ProtectAdminOneApi.php'] as $middlewareName) {
+                $mw = $this->panelDir . '/app/Http/Middleware/' . $middlewareName;
+                if (File::exists($mw)) {
+                    exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner remove %s 2>&1', escapeshellarg($mw)));
+                    if (File::exists($mw)) { @unlink($mw); }
+                }
+            }
+        }
+
+        // Hapus stamp penanda terinstall
+        $stamp = $this->stampFile($key);
+        if (File::exists($stamp)) {
+            exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner remove %s 2>&1', escapeshellarg($stamp)));
+            if (File::exists($stamp)) { @unlink($stamp); }
+        }
+
         $config['protections'][$key]['enabled'] = false;
+
+        // Jangan laporkan sukses palsu. Jika marker masih ada, pengguna perlu
+        // melihat file mana yang gagal dipulihkan daripada status tetap Aktif.
+        if ($this->checkInstalled($key, $prot)) {
+            $errors[] = 'marker proteksi masih tersisa setelah restore';
+        }
 
         return ['restored' => $restoredCount, 'errors' => $errors, 'name' => $prot['name'] ?? $key];
     }
@@ -1439,8 +1892,7 @@ PHPJOB;
         ];
         foreach ($layoutFiles as $lf) {
             if (File::exists($lf)) {
-                exec(sprintf('sudo chown www-data:www-data %s 2>&1', escapeshellarg($lf)));
-                exec(sprintf('sudo chmod 664 %s 2>&1', escapeshellarg($lf)));
+                exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner permissions %s 2>&1', escapeshellarg($lf)));
             }
         }
     }
@@ -1580,6 +2032,7 @@ PHPJOB;
 
                 if ($returnVar === 0) {
                     $config['protections'][$key]['enabled'] = true;
+                    $this->writeInstallStamp($key);
                     $results[] = '✅ ' . ($config['protections'][$key]['name'] ?? $key) . ': Berhasil';
                 } else {
                     $config['protections'][$key]['enabled'] = false;
@@ -1869,12 +2322,9 @@ cat > "$VIEW_PATH" << 'VIEWEOF'
     {{-- Toolbar --}}
     <div class="pm-toolbar">
         <input type="text" id="pmSearch" class="pm-search" placeholder="Cari fitur proteksi..." oninput="filterCards(this.value)">
-        <label class="pm-toggle-label" title="Centang semua yang belum terinstall">
-            <input type="checkbox" class="pm-check" id="selectAll" onchange="toggleAll(this)"> Pilih nonaktif
-        </label>
-        <label class="pm-toggle-label" title="Centang semua yang sudah terinstall">
-            <input type="checkbox" class="pm-check remove" id="selectAllUninstall" onchange="toggleAllUninstall(this)"> Pilih aktif
-        </label>
+        <button type="button" class="pm-btn" id="btnSelectInactive" title="Centang semua yang belum terinstall">☑️ Pilih nonaktif</button>
+        <button type="button" class="pm-btn" id="btnSelectActive" title="Centang semua yang sudah terinstall">☑️ Pilih aktif</button>
+        <button type="button" class="pm-btn" id="btnClearSelection" title="Batalkan semua centang">✖️ Bersihkan</button>
         <span class="pm-count" id="pmSelectedInfo">0 dipilih</span>
         <button type="submit" form="bulkInstallForm" class="pm-btn pm-btn-install" id="btnBulkInstall" disabled>🚀 Terapkan (<span id="cntInstall">0</span>)</button>
         <button type="submit" form="bulkUninstallForm" class="pm-btn pm-btn-uninstall" id="btnBulkUninstall" disabled>🗑️ Uninstall (<span id="cntUninstall">0</span>)</button>
@@ -1886,9 +2336,9 @@ cat > "$VIEW_PATH" << 'VIEWEOF'
         <div class="pm-card {{ $prot['installed'] ? 'installed' : '' }}" data-name="{{ strtolower($prot['name'] . ' ' . $prot['description'] . ' ' . $key) }}" onclick="cardClicked(event, this)">
             <div class="pm-card-head">
                 @if(!$prot['installed'])
-                <input type="checkbox" name="selected_protections[]" value="{{ $key }}" form="bulkInstallForm" class="pm-check protect-check" onclick="event.stopPropagation()" onchange="syncCardState(this)">
+                <input type="checkbox" name="selected_protections[]" value="{{ $key }}" form="bulkInstallForm" class="pm-check protect-check">
                 @else
-                <input type="checkbox" name="selected_protections[]" value="{{ $key }}" form="bulkUninstallForm" class="pm-check remove protect-uninstall-check" onclick="event.stopPropagation()" onchange="syncCardState(this)">
+                <input type="checkbox" name="selected_protections[]" value="{{ $key }}" form="bulkUninstallForm" class="pm-check remove protect-uninstall-check">
                 @endif
                 <div style="flex:1;">
                     <div class="pm-title">{{ $prot['name'] }}</div>
@@ -2089,6 +2539,11 @@ function showTab(tab, btn) {
     btn.classList.add('active');
 }
 
+function pmVisible(cb) {
+    var card = cb.closest('.pm-card');
+    return !card || card.style.display !== 'none';
+}
+
 function refreshSelectionUI() {
     var installCount = document.querySelectorAll('.protect-check:checked').length;
     var uninstallCount = document.querySelectorAll('.protect-uninstall-check:checked').length;
@@ -2096,51 +2551,54 @@ function refreshSelectionUI() {
     document.getElementById('cntUninstall').textContent = uninstallCount;
     document.getElementById('btnBulkInstall').disabled = installCount === 0;
     document.getElementById('btnBulkUninstall').disabled = uninstallCount === 0;
-    var total = installCount + uninstallCount;
-    document.getElementById('pmSelectedInfo').textContent = total + ' dipilih';
+    document.getElementById('pmSelectedInfo').textContent = (installCount + uninstallCount) + ' dipilih';
 
-    var allInstall = document.querySelectorAll('.protect-check');
-    var allUninstall = document.querySelectorAll('.protect-uninstall-check');
-    var sa = document.getElementById('selectAll');
-    var sau = document.getElementById('selectAllUninstall');
-    if (sa) sa.checked = allInstall.length > 0 && installCount === allInstall.length;
-    if (sau) sau.checked = allUninstall.length > 0 && uninstallCount === allUninstall.length;
-}
-
-function syncCardState(cb) {
-    var card = cb.closest('.pm-card');
-    if (card) {
+    document.querySelectorAll('#pmGrid .pm-card').forEach(function (card) {
+        var cb = card.querySelector('input[type="checkbox"]');
+        if (!cb) return;
         card.classList.toggle('checked', cb.checked && cb.classList.contains('protect-check'));
         card.classList.toggle('checked-to-remove', cb.checked && cb.classList.contains('protect-uninstall-check'));
-    }
+    });
+}
+
+function syncCardState() {
     refreshSelectionUI();
 }
 
-function toggleAll(checkbox) {
-    document.querySelectorAll('.protect-check').forEach(cb => {
-        cb.checked = checkbox.checked;
-        syncCardState(cb);
-    });
-    refreshSelectionUI();
-}
-function toggleAllUninstall(checkbox) {
-    document.querySelectorAll('.protect-uninstall-check').forEach(cb => {
-        cb.checked = checkbox.checked;
-        syncCardState(cb);
+function setAll(selector, value) {
+    document.querySelectorAll(selector).forEach(function (cb) {
+        if (value && !pmVisible(cb)) return;
+        cb.checked = value;
     });
     refreshSelectionUI();
 }
 
-function cardClicked(event, card) {
-    if (event.target.closest('button') || event.target.closest('form') || event.target.closest('input') || event.target.closest('a')) {
+document.addEventListener('click', function (e) {
+    if (e.target.closest('#btnSelectInactive')) { setAll('.protect-check', true); return; }
+    if (e.target.closest('#btnSelectActive')) { setAll('.protect-uninstall-check', true); return; }
+    if (e.target.closest('#btnClearSelection')) {
+        setAll('.protect-check', false);
+        setAll('.protect-uninstall-check', false);
         return;
     }
+
+    var card = e.target.closest('#pmGrid .pm-card');
+    if (!card) return;
+    if (e.target.closest('button') || e.target.closest('form') || e.target.closest('a')) return;
+
     var cb = card.querySelector('input[type="checkbox"]');
-    if (cb) {
+    if (!cb) return;
+    if (e.target !== cb) {
         cb.checked = !cb.checked;
-        syncCardState(cb);
     }
-}
+    refreshSelectionUI();
+});
+
+document.addEventListener('change', function (e) {
+    if (e.target.matches('.protect-check, .protect-uninstall-check')) {
+        refreshSelectionUI();
+    }
+});
 
 function filterCards(query) {
     var q = (query || '').toLowerCase().trim();
