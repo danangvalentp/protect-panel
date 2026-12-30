@@ -1818,9 +1818,6 @@ PHPJOB;
         }
         $lines = preg_split("/\r?\n/", $content) ?: [];
         foreach ($lines as $line) {
-            if (preg_match('/@section\s*\([^,)]*\)\s*$/', trim($line))) {
-                continue;
-            }
             if (preg_match('/@section\s*\(.*,.*\)/', $line)) {
                 continue;
             }
@@ -3761,6 +3758,8 @@ def php_ok(path):
 
 known = [
     'app/Http/Kernel.php',
+    'app/Http/Controllers/Admin/ApiController.php',
+    'routes/admin.php',
     'app/Models/Server.php', 'app/Models/User.php',
     'app/Services/Servers/ServerDeletionService.php',
     'app/Services/Servers/DetailsModificationService.php',
@@ -3795,6 +3794,73 @@ for path in sorted(candidates):
             break
     if not restored:
         print('Peringatan 500: file syntax rusak tanpa backup valid: ' + os.path.relpath(path, panel))
+
+def blade_bad(c):
+    pairs = {'if':'endif','foreach':'endforeach','forelse':'endforelse','for':'endfor',
+     'while':'endwhile','section':'endsection','php':'endphp','auth':'endauth',
+     'guest':'endguest','isset':'endisset','empty':'endempty','switch':'endswitch',
+     'component':'endcomponent','slot':'endslot','push':'endpush','prepend':'endprepend',
+     'once':'endonce','verbatim':'endverbatim','can':'endcan','cannot':'endcannot',
+     'canany':'endcanany','error':'enderror','env':'endenv','production':'endproduction'}
+    counts = {}
+    for line in c.splitlines():
+        if re.search(r'@section\s*\(.*,.*\)', line):
+            continue
+        if re.search(r'@php\s*\(', line):
+            continue
+        for name in set(list(pairs.keys()) + list(pairs.values())):
+            counts[name] = counts.get(name, 0) + len(re.findall(r'@' + name + r'\b', line))
+    bad = [o for o, cl in pairs.items() if counts.get(o, 0) != counts.get(cl, 0)]
+    if c.count('{{') != c.count('}}'):
+        bad.append('{{}}')
+    if c.count('{!!') != c.count('!!}'):
+        bad.append('{!!!!}')
+    return bad
+
+def safe_api_blade(c):
+    c = c.replace(
+        '<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>',
+        '@if($key->user)<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>@else &mdash; @endif')
+    c = c.replace('@if (Auth::user()->is($key->user))',
+                  '@if (Auth::user() && $key->user && Auth::user()->is($key->user))')
+    c = c.replace('$__currentUserId = (int) Auth::user()->id;',
+                  '$__currentUserId = (int) (Auth::user()?->id ?? 0);')
+    c = c.replace('$key->user->username', '$key->user?->username')
+    if 'rescue(' not in c:
+        c = c.replace('decrypt($key->token)', "rescue(fn () => decrypt($key->token), '****')")
+    return c
+
+for rel in ('resources/views/admin/api/index.blade.php',
+            'resources/views/admin/servers/index.blade.php',
+            'resources/views/partials/admin/sidebar.blade.php',
+            'resources/views/layouts/admin.blade.php',
+            'resources/views/layouts/app.blade.php'):
+    path = os.path.join(panel, rel)
+    if not os.path.isfile(path):
+        continue
+    c = read(path)
+    if not blade_bad(c):
+        continue
+    backups = sorted(
+        [b for b in glob.glob(path + '.bak*') if os.path.isfile(b)],
+        key=lambda b: os.path.getmtime(b), reverse=True)
+    restored = False
+    for b in backups:
+        bc = read(b)
+        if blade_bad(bc):
+            continue
+        if rel.endswith('admin/api/index.blade.php'):
+            bc = safe_api_blade(bc)
+        if blade_bad(bc):
+            continue
+        backup(path)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(bc)
+        print('Hotfix 500: blade tidak seimbang dipulihkan dari backup valid: ' + rel)
+        restored = True
+        break
+    if not restored:
+        print('Peringatan 500: blade tidak seimbang tanpa backup valid: ' + rel)
 
 for pattern in ('storage/framework/views/*.php', 'bootstrap/cache/config.php',
                 'bootstrap/cache/routes-v7.php', 'bootstrap/cache/events.php'):

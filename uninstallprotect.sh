@@ -248,10 +248,39 @@ PYEOF
 "$PYTHON_BIN" -m py_compile "$TMPD/merge.py" || { echo "MERGE_SCRIPT_RUSAK"; exit 5; }
 php_syntax_ok() {
   case "$1" in
-    *.blade.php) return 0 ;;
+    *.blade.php) blade_balance_ok "$1" ;;
     *.php) "$PHP_BIN" -l "$1" >/dev/null 2>&1 ;;
     *) return 0 ;;
   esac
+}
+blade_balance_ok() {
+  "$PYTHON_BIN" - "$1" <<'PYBLADE'
+import re, sys
+try:
+    c = open(sys.argv[1], encoding='utf-8', errors='ignore').read()
+except OSError:
+    sys.exit(1)
+pairs = {'if':'endif','foreach':'endforeach','forelse':'endforelse','for':'endfor',
+ 'while':'endwhile','section':'endsection','php':'endphp','auth':'endauth',
+ 'guest':'endguest','isset':'endisset','empty':'endempty','switch':'endswitch',
+ 'component':'endcomponent','slot':'endslot','push':'endpush','prepend':'endprepend',
+ 'once':'endonce','verbatim':'endverbatim','can':'endcan','cannot':'endcannot',
+ 'canany':'endcanany','error':'enderror','env':'endenv','production':'endproduction'}
+counts = {}
+for line in c.splitlines():
+    if re.search(r'@section\s*\(.*,.*\)', line):
+        continue
+    if re.search(r'@php\s*\(', line):
+        continue
+    for name in set(list(pairs.keys()) + list(pairs.values())):
+        counts[name] = counts.get(name, 0) + len(re.findall(r'@' + name + r'\b', line))
+bad = [o for o, cl in pairs.items() if counts.get(o, 0) != counts.get(cl, 0)]
+if c.count('{{') != c.count('}}'):
+    bad.append('{{}}')
+if c.count('{!!') != c.count('!!}'):
+    bad.append('{!!!!}')
+sys.exit(1 if bad else 0)
+PYBLADE
 }
 merge_file() {
   local f="$1"
@@ -305,8 +334,60 @@ done
 rm -f app/Http/Controllers/Admin/ProtectManagerController.php resources/views/admin/protect-manager.blade.php app/Http/Middleware/ProtectAdminUser.php app/Http/Middleware/ProtectAdminOneApi.php
 rm -rf storage/app/protect-scripts storage/protect-installed storage/app/protect-config.json
 rm -f "$SUDOERS" "$RUNNER"
+# Blade stock Application API dan daftar server sendiri rawan 500:
+# owner API key yang sudah terhapus, token key yang tidak bisa
+# didekripsi (APP_KEY berubah), relasi server kosong, atau value
+# filter bukan string. Uninstall Protect mengembalikan file stock,
+# jadi pengaman ini harus dipasang lagi sesudah merge agar halaman
+# tidak tetap 500 walau Protect sudah bersih. Bukan marker Protect.
+"$PYTHON_BIN" - "$PANEL" <<'PYSAFEBLADE'
+import os, sys
+panel = sys.argv[1]
+def fix(rel, pairs, rescue=False):
+    path = os.path.join(panel, rel)
+    if not os.path.isfile(path):
+        return
+    c = open(path, encoding='utf-8', errors='ignore').read()
+    orig = c
+    for a, b in pairs:
+        c = c.replace(a, b)
+    if rescue and 'rescue(' not in c:
+        c = c.replace('decrypt($key->token)', "rescue(fn () => decrypt($key->token), '****')")
+    if c != orig:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(c)
+        print('Blade dibuat aman sesudah uninstall Protect: ' + rel)
+fix('resources/views/admin/api/index.blade.php', [
+    ('<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>',
+     '@if($key->user)<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>@else &mdash; @endif'),
+    ('@if (Auth::user()->is($key->user))',
+     '@if (Auth::user() && $key->user && Auth::user()->is($key->user))'),
+    ('$__currentUserId = (int) Auth::user()->id;',
+     '$__currentUserId = (int) (Auth::user()?->id ?? 0);'),
+    ('$key->user->username', '$key->user?->username'),
+], rescue=True)
+fix('resources/views/admin/servers/index.blade.php', [
+    ('name="query"', 'name="filter[*]"'),
+    ("value=\"{{ request()->input('query') }}\"",
+     "value=\"{{ is_string(request()->input('filter.*')) ? request()->input('filter.*') : '' }}\""),
+    ("value=\"{{ request()->input('filter.*') }}\"",
+     "value=\"{{ is_string(request()->input('filter.*')) ? request()->input('filter.*') : '' }}\""),
+    ("$servers->appends(['query' => Request::input('query')])->render()",
+     "$servers->withQueryString()->render()"),
+    ('$server->user->username', '$server->user?->username'),
+    ('$server->node->name', '$server->node?->name'),
+    ('$server->allocation->alias', '$server->allocation?->alias'),
+    ('$server->allocation->port', '$server->allocation?->port'),
+    ('auth()->user()->id', 'auth()->user()?->id'),
+])
+PYSAFEBLADE
 for f in $FILES; do
   case "$f" in
+    *.blade.php)
+      if [ -f "$f" ] && ! blade_balance_ok "$f"; then
+        rollback; echo "BLADE_TIDAK_SEIMBANG $f"; exit 6
+      fi
+      ;;
     *.php)
       if [ -f "$f" ] && ! "$PHP_BIN" -l "$f" >/dev/null 2>&1; then
         rollback; echo "PHP_SYNTAX_GAGAL $f"; exit 6
