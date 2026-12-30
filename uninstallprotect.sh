@@ -28,11 +28,21 @@ else
   [ -n "$VERSION" ] || { echo "VERSI_PANEL_TIDAK_KETEMU: uninstall dibatalkan, tidak memakai panel latest"; exit 2; }
   URL="https://github.com/pterodactyl/panel/releases/download/v$VERSION/panel.tar.gz"
   echo "Download panel resmi versi sama: $URL"
-  curl -fsSL --retry 2 -o "$TMPD/panel.tar.gz" "$URL" || { echo "DOWNLOAD_PANEL_GAGAL"; exit 2; }
+  curl -fsSL --compressed --retry 2 -o "$TMPD/panel.tar.gz" "$URL" || { echo "DOWNLOAD_PANEL_GAGAL"; exit 2; }
 fi
 tar -tzf "$TMPD/panel.tar.gz" > "$TMPD/list.txt" || { echo "ARSIP_PANEL_RUSAK"; exit 3; }
 grep -qx "artisan" "$TMPD/list.txt" || grep -qx "./artisan" "$TMPD/list.txt" || { echo "ARSIP_PANEL_TIDAK_VALID"; exit 3; }
-mkdir -p "$TMPD/stock" && tar -xzf "$TMPD/panel.tar.gz" -C "$TMPD/stock" || { echo "EKSTRAK_PANEL_GAGAL"; exit 3; }
+mkdir -p "$TMPD/stock"
+PREFIX=""
+grep -qx "./artisan" "$TMPD/list.txt" && PREFIX="./"
+MEMBERS="${PREFIX}artisan"
+for f in $FILES; do
+  grep -qx "${PREFIX}$f" "$TMPD/list.txt" && MEMBERS="$MEMBERS ${PREFIX}$f"
+done
+for f in $(grep -E "^${PREFIX}app/Http/Requests/Api/Application/Users/[^/]+\.php$" "$TMPD/list.txt" || true); do
+  MEMBERS="$MEMBERS $f"
+done
+tar -xzf "$TMPD/panel.tar.gz" -C "$TMPD/stock" $MEMBERS || { echo "EKSTRAK_PANEL_GAGAL"; exit 3; }
 [ -f "$TMPD/stock/artisan" ] || { echo "ARSIP_PANEL_TIDAK_VALID"; exit 3; }
 for f in $FILES; do
   if [ -f "$TMPD/stock/$f" ] && grep -qE "$MARKER_RE" "$TMPD/stock/$f"; then
@@ -56,19 +66,21 @@ if [ -d "$PANEL/.blueprint/extensions" ]; then
   THEME_LIST=$(ls "$PANEL/.blueprint/extensions" 2>/dev/null | tr '\n' ' ')
 fi
 echo "Tema/extension sebelum: ${THEME_LIST:-tidak ada}"
+EXTRA_BEFORE=$(grep -rlE --exclude='*.bak_*' "$MARKER_RE" app resources routes 2>/dev/null || true)
 BACKUP_ITEMS=""
-for item in app resources routes config .blueprint public/assets/extensions storage/app/protect-config.json storage/app/protect-scripts storage/protect-installed; do
+for item in $FILES $EXTRA_BEFORE config/app.php app/Http/Controllers/Admin/ProtectManagerController.php resources/views/admin/protect-manager.blade.php app/Http/Middleware/ProtectAdminUser.php app/Http/Middleware/ProtectAdminOneApi.php storage/app/protect-config.json storage/app/protect-scripts storage/protect-installed; do
+  case " $BACKUP_ITEMS " in *" $item "*) continue ;; esac
   [ -e "$PANEL/$item" ] && BACKUP_ITEMS="$BACKUP_ITEMS $item"
+done
+for item in .blueprint/extensions/*/wrappers; do
+  [ -d "$PANEL/$item" ] && BACKUP_ITEMS="$BACKUP_ITEMS $item"
 done
 tar -czf "$BACKUP" --ignore-failed-read $BACKUP_ITEMS 2>/dev/null
 [ -s "$BACKUP" ] || { echo "BACKUP_GAGAL"; exit 4; }
 tar -tzf "$BACKUP" > "$TMPD/backup-list.txt" || { echo "BACKUP_RUSAK: $BACKUP"; exit 4; }
-for need in app/ resources/ routes/; do
+for need in $BACKUP_ITEMS; do
   grep -q "^$need" "$TMPD/backup-list.txt" || { echo "BACKUP_TIDAK_LENGKAP: $need tidak ada di $BACKUP"; exit 4; }
 done
-if [ -d "$PANEL/.blueprint" ]; then
-  grep -q "^\.blueprint/" "$TMPD/backup-list.txt" || { echo "BACKUP_TIDAK_LENGKAP: .blueprint tidak ada di $BACKUP"; exit 4; }
-fi
 echo "Backup terverifikasi (hanya untuk rollback, bukan sumber file bersih): $BACKUP"
 sha256sum "$BACKUP"
 mkdir -p "$SYSBACKUP" || { echo "BACKUP_SYSTEM_GAGAL"; exit 4; }
@@ -99,7 +111,7 @@ rollback() {
   fi
   restore_system_files
   if id www-data >/dev/null 2>&1; then
-    chown -R www-data:www-data "$PANEL/app" "$PANEL/resources" "$PANEL/routes" 2>/dev/null || true
+    for f in $FILES; do [ -e "$PANEL/$f" ] && chown www-data:www-data "$PANEL/$f" 2>/dev/null || true; done
   fi
   "$PHP_BIN" artisan up >/dev/null 2>&1 || true
 }
@@ -228,7 +240,8 @@ if ! cmp -s "$TMPD/theme-before.txt" "$TMPD/theme-after.txt"; then
 fi
 echo "Tema/extension utuh: ${THEME_LIST:-tidak ada}"
 if id www-data >/dev/null 2>&1; then
-  chown -R www-data:www-data app resources routes storage bootstrap/cache 2>/dev/null || true
+  for f in $FILES; do [ -e "$f" ] && chown www-data:www-data "$f" 2>/dev/null || true; done
+  chown -R www-data:www-data storage bootstrap/cache 2>/dev/null || true
 fi
 chmod -R 775 storage bootstrap/cache 2>/dev/null || true
 "$PHP_BIN" artisan view:clear >/dev/null 2>&1 || true
