@@ -1959,6 +1959,48 @@ PHPJOB;
                 }
             }
 
+            // protect9 versi lama tidak punya marker unik: guard hanya
+            // komentar + $user = Auth::user(); + blok if abort. Strip
+            // marker tidak menemukan apa-apa, jadi buang dari komentarnya.
+            if ($key === 'protect9'
+                && $relPath === 'app/Services/Servers/DetailsModificationService.php'
+                && strpos($line, 'Batasi akses hanya untuk user ID 1') !== false) {
+                $scan = $i + 1;
+                while ($scan < $total && trim($lines[$scan]) === '') $scan++;
+                if ($scan < $total && preg_match('/^\s*\$user\s*=\s*Auth::user\(\);\s*$/', $lines[$scan])) {
+                    $scan++;
+                    while ($scan < $total && trim($lines[$scan]) === '') $scan++;
+                }
+                if ($scan < $total && preg_match('/^\s*if\s*\(.*\$user->id\s*!==\s*1/', $lines[$scan])) {
+                    $end = $this->braceBlockEnd($lines, $scan);
+                    if ($end !== null) {
+                        $changed = true;
+                        $i = $end;
+                        continue;
+                    }
+                }
+            }
+
+            // protect9 tanpa komentar (sudah ter-strip sebagian): anchor
+            // assignment + blok if abort di file miliknya sendiri.
+            if ($key === 'protect9'
+                && $relPath === 'app/Services/Servers/DetailsModificationService.php'
+                && preg_match('/^\s*\$user\s*=\s*Auth::user\(\);\s*$/', $line)) {
+                $scan = $i + 1;
+                while ($scan < $total && trim($lines[$scan]) === '') $scan++;
+                if ($scan < $total && preg_match('/^\s*if\s*\(.*\$user->id\s*!==\s*1/', $lines[$scan])) {
+                    $end = $this->braceBlockEnd($lines, $scan);
+                    if ($end !== null) {
+                        $inner = implode("\n", array_slice($lines, $scan, $end - $scan + 1));
+                        if (strpos($inner, 'abort(403') !== false) {
+                            $changed = true;
+                            $i = $end;
+                            continue;
+                        }
+                    }
+                }
+            }
+
             // protect2: section guard update dibuang sampai separator.
             if ($key === 'protect2' && strpos($line, 'FITUR TAMBAHAN: Proteksi ubah data penting') !== false) {
                 $end = null;
@@ -2040,6 +2082,13 @@ PHPJOB;
         }
 
         if (!$changed) return false;
+        // Import Auth protect9 dibuang bila sudah tidak dipakai, agar
+        // file kembali seperti panel resmi.
+        if ($key === 'protect9' && strpos(implode("\n", $out), 'Auth::') === false) {
+            $out = array_values(array_filter($out, function ($l) {
+                return trim($l) !== 'use Illuminate\\Support\\Facades\\Auth;';
+            }));
+        }
         return $this->writePanelFile($targetFile, implode("\n", $out));
     }
 
