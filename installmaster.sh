@@ -2001,6 +2001,26 @@ PHPJOB;
                 }
             }
 
+            // protect12d guard store yatim (marker sudah ter-strip uninstall
+            // lama, assignment + blok if abort tertinggal di ApiController).
+            if ($key === 'protect12d'
+                && $relPath === 'app/Http/Controllers/Admin/ApiController.php'
+                && preg_match('/^\s*\$targetUserId\s*=/', $line)) {
+                $scan = $i + 1;
+                while ($scan < $total && trim($lines[$scan]) === '') $scan++;
+                if ($scan < $total && preg_match('/^\s*if\s*\(\$targetUserId\s*===\s*1/', $lines[$scan])) {
+                    $end = $this->braceBlockEnd($lines, $scan);
+                    if ($end !== null) {
+                        $inner = implode("\n", array_slice($lines, $scan, $end - $scan + 1));
+                        if (strpos($inner, 'Tidak bisa membuat API key atas nama User ID 1') !== false) {
+                            $changed = true;
+                            $i = $end;
+                            continue;
+                        }
+                    }
+                }
+            }
+
             // protect2: section guard update dibuang sampai separator.
             if ($key === 'protect2' && strpos($line, 'FITUR TAMBAHAN: Proteksi ubah data penting') !== false) {
                 $end = null;
@@ -2263,7 +2283,7 @@ PHPJOB;
                     && (strpos($am[2], 'Auth::user()') !== false
                         || strpos($am[2], 'request()->user()') !== false
                         || strpos($am[2], '$request->user()') !== false
-                        || in_array($am[1], ['allowed', '__actorId', 'authUser', 'user', '__jhUser'], true))) {
+                        || in_array($am[1], ['allowed', '__actorId', 'authUser', 'user', '__jhUser', 'targetUserId'], true))) {
                     $preambleVars[] = $am[1];
                     $scan++;
                     continue;
@@ -2539,6 +2559,39 @@ PHPJOB;
                         ],
                         $blade
                     );
+                    if ($fixedBlade !== $blade && $this->writePanelFile($targetFile, $fixedBlade)) {
+                        $cleanedKnown = true;
+                    }
+                }
+                // Blade Application API yang tertinggal sesudah uninstall
+                // protect12d jangan sampai 500: owner key kosong, token
+                // tidak bisa didekripsi, dan Auth kosong dibuat aman.
+                if ($key === 'protect12d'
+                    && $relPath === 'resources/views/admin/api/index.blade.php'
+                    && File::exists($targetFile)) {
+                    $blade = File::get($targetFile);
+                    $fixedBlade = str_replace(
+                        [
+                            '<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>',
+                            '@if (Auth::user()->is($key->user))',
+                            '$__currentUserId = (int) Auth::user()->id;',
+                            '$key->user->username',
+                        ],
+                        [
+                            '@if($key->user)<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>@else &mdash; @endif',
+                            '@if (Auth::user() && $key->user && Auth::user()->is($key->user))',
+                            '$__currentUserId = (int) (Auth::user()?->id ?? 0);',
+                            '$key->user?->username',
+                        ],
+                        $blade
+                    );
+                    if (strpos($fixedBlade, 'rescue(') === false) {
+                        $fixedBlade = str_replace(
+                            'decrypt($key->token)',
+                            "rescue(fn () => decrypt($key->token), '****')",
+                            $fixedBlade
+                        );
+                    }
                     if ($fixedBlade !== $blade && $this->writePanelFile($targetFile, $fixedBlade)) {
                         $cleanedKnown = true;
                     }
@@ -3541,6 +3594,129 @@ if c != orig:
     print('✅ Hotfix search server diterapkan ke daftar server')
 PYSEARCH500
 fi
+
+# Hotfix Application API 500: halaman Admin -> Application API bisa error
+# karena owner API key kosong, token key tidak bisa didekripsi (APP_KEY
+# berubah), Auth kosong di filter blade, import Auth hilang di ApiController,
+# guard store protect12d yatim tanpa marker, atau wrapper sidebar
+# protect13a tidak seimbang. Perbaiki di tempat, backup dulu bila berubah.
+python3 - "$PANEL_DIR" "$TIMESTAMP" <<'PYAPPAPI500'
+import os, re, shutil, sys
+panel, ts = sys.argv[1], sys.argv[2]
+
+def read(path):
+    try:
+        with open(path, encoding='utf-8', errors='ignore') as f:
+            return f.read()
+    except OSError:
+        return ''
+
+def save(path, orig, new):
+    if new == orig:
+        return False
+    try:
+        shutil.copy2(path, path + '.bak_appapi500_' + ts)
+    except OSError:
+        pass
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(new)
+    print('Hotfix Application API diterapkan: ' + os.path.relpath(path, panel))
+    return True
+
+blade_path = os.path.join(panel, 'resources/views/admin/api/index.blade.php')
+if os.path.isfile(blade_path):
+    c = read(blade_path)
+    orig = c
+    c = c.replace(
+        '<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>',
+        '@if($key->user)<a href="{{ route(\'admin.users.view\', $key->user->id) }}">{{ $key->user->username }}</a>@else &mdash; @endif')
+    c = c.replace('@if (Auth::user()->is($key->user))',
+                  '@if (Auth::user() && $key->user && Auth::user()->is($key->user))')
+    c = c.replace('$__currentUserId = (int) Auth::user()->id;',
+                  '$__currentUserId = (int) (Auth::user()?->id ?? 0);')
+    c = c.replace(
+        "$keys = $keys->filter(function($item) use ($__currentUserId) {\n"
+        "            return (int) $item->user_id === $__currentUserId;\n"
+        "        });",
+        "$keys = (isset($keys) && is_object($keys) && method_exists($keys, 'filter')) ? $keys->filter(function($item) use ($__currentUserId) {\n"
+        "            return (int) ($item->user_id ?? 0) === $__currentUserId;\n"
+        "        }) : collect([]);")
+    c = c.replace('$keys = isset($keys) ? $keys->filter(',
+                  "$keys = (isset($keys) && is_object($keys) && method_exists($keys, 'filter')) ? $keys->filter(")
+    c = c.replace('$key->user->username', '$key->user?->username')
+    if 'rescue(' not in c:
+        c = c.replace('decrypt($key->token)', "rescue(fn () => decrypt($key->token), '****')")
+    save(blade_path, orig, c)
+
+ctrl_path = os.path.join(panel, 'app/Http/Controllers/Admin/ApiController.php')
+if os.path.isfile(ctrl_path):
+    c = read(ctrl_path)
+    orig = c
+    if 'PROTEKSI_JHONALEY_APIKEY' not in c and '$targetUserId' in c \
+            and 'Tidak bisa membuat API key atas nama User ID 1' in c:
+        lines = c.split('\n')
+        out = []
+        i = 0
+        while i < len(lines):
+            if re.match(r'\s*\$targetUserId\s*=', lines[i]):
+                scan = i + 1
+                while scan < len(lines) and lines[scan].strip() == '':
+                    scan += 1
+                if scan < len(lines) and re.match(r'\s*if\s*\(\$targetUserId\s*===\s*1', lines[scan]):
+                    depth = 0
+                    seen = False
+                    end = None
+                    for j in range(scan, len(lines)):
+                        depth += lines[j].count('{') - lines[j].count('}')
+                        if '{' in lines[j]:
+                            seen = True
+                        if seen and depth <= 0:
+                            end = j
+                            break
+                    if end is not None and 'Tidak bisa membuat API key atas nama User ID 1' in '\n'.join(lines[scan:end + 1]):
+                        i = end + 1
+                        continue
+            out.append(lines[i])
+            i += 1
+        c = '\n'.join(out)
+    if re.search(r'(?<!\\\\)\bAuth::user\(\)', c) and 'use Illuminate\\Support\\Facades\\Auth;' not in c:
+        if 'use Pterodactyl\\Http\\Controllers\\Controller;' in c:
+            c = c.replace('use Pterodactyl\\Http\\Controllers\\Controller;',
+                          'use Pterodactyl\\Http\\Controllers\\Controller;\nuse Illuminate\\Support\\Facades\\Auth;', 1)
+    save(ctrl_path, orig, c)
+
+for rel in ('resources/views/partials/admin/sidebar.blade.php',
+            'resources/views/layouts/admin.blade.php',
+            'resources/views/layouts/app.blade.php'):
+    path = os.path.join(panel, rel)
+    if not os.path.isfile(path):
+        continue
+    c = read(path)
+    if 'PROTEKSI_JHONALEY_APPAPI_MENU' not in c:
+        continue
+    opens = len(re.findall(r'@if\b', c))
+    closes = len(re.findall(r'@endif\b', c))
+    if opens == closes:
+        continue
+    src = c.split('\n')
+    lines = []
+    skip_next_if = False
+    for idx, line in enumerate(src):
+        if 'PROTEKSI_JHONALEY_APPAPI_MENU' in line:
+            skip_next_if = 'END' not in line
+            continue
+        if skip_next_if and re.match(r'\s*@if\b', line):
+            skip_next_if = False
+            continue
+        skip_next_if = False
+        if re.match(r'\s*@endif\s*$', line) and idx + 1 < len(src) \
+                and 'END PROTEKSI_JHONALEY_APPAPI_MENU' in src[idx + 1]:
+            continue
+        lines.append(line)
+    fixed = '\n'.join(lines)
+    if len(re.findall(r'@if\b', fixed)) == len(re.findall(r'@endif\b', fixed)):
+        save(path, c, fixed)
+PYAPPAPI500
 
 # Hotfix pemulihan panel 500 sesudah bulk uninstall fitur Protect:
 # rujukan middleware yatim di Kernel, file syntax rusak yang punya backup
