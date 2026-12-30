@@ -66,24 +66,28 @@ is_valid_script() {
 }
 
 download_script_file() {
-    # $1 = nama file, $2 = tujuan
-    local name="$1" dest="$2"
-    if [ -n "$PROTECT_API_KEY" ]; then
-        curl -fsSL --retry 2 --retry-delay 2 \
-            -H "X-API-Key: ${PROTECT_API_KEY}" \
-            -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
-            -o "$dest" "${API_BASE}?file=${name}&v=${CACHE_BUSTER}" 2>/dev/null && return 0
-    fi
-    curl -fsSL --retry 2 --retry-delay 2 \
+    # $1 = nama file, $2 = tujuan. GitHub kanonis (paling baru), API fallback.
+    local name="$1" dest="$2" cfg
+    if curl -fsSL --retry 2 --retry-delay 2 \
         -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
-        -o "$dest" "${GITHUB_URL%/}/${name}?v=${CACHE_BUSTER}" 2>/dev/null
+        -o "$dest" "${GITHUB_URL%/}/${name}?v=${CACHE_BUSTER}" 2>/dev/null; then
+        return 0
+    fi
+    if [ -n "$PROTECT_API_KEY" ]; then
+        cfg=$(mktemp) || return 1
+        chmod 600 "$cfg"
+        printf 'header = "X-API-Key: %s"\n' "$PROTECT_API_KEY" > "$cfg"
+        curl -fsSL --retry 2 --retry-delay 2 -K "$cfg" \
+            -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
+            -o "$dest" "${API_BASE}?file=${name}&v=${CACHE_BUSTER}" 2>/dev/null
+        local rc=$?
+        rm -f "$cfg"
+        return $rc
+    fi
+    return 1
 }
 
-if [ -n "$PROTECT_API_KEY" ]; then
-    echo "📥 Mendownload installprotect.sh via API key..."
-else
-    echo "📥 Mendownload installprotect.sh dari GitHub (tanpa API key)..."
-fi
+echo "📥 Mendownload installprotect.sh dari GitHub (kanonis), API jadi fallback..."
 TARGET="$SCRIPTS_DIR/installprotect.sh"
 DOWNLOADED=false
 for attempt in 1 2 3; do
@@ -126,7 +130,7 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
 {
     "brand_name": "Jhonaley Store",
     "brand_text": "Protect By Jhonaley",
-    "contact_telegram": "@JhoanleystoreId",
+    "contact_telegram": "@JhonaleyStoreId",
     "contact_telegram_2": "@jhonaleytesti3",
     "brand_label": "Jhonaley Store",
     "bot_link": "@upgradeuser_bot",
@@ -374,7 +378,7 @@ find "$PANEL_DIR/resources/views/" -type d -exec chmod 775 {} \; 2>/dev/null || 
 echo "✅ Semua layout files sekarang writable oleh www-data"
 
 # Fixed root-owned launcher: compatible with sudo and sudo-rs (no argument globs).
-# Existing web-owned wrapper scripts retain the current execution model.
+# Runner root hanya menjalankan modul whitelist; wrapper web-writable tidak lagi dieksekusi root.
 PROTECT_RUNNER="/usr/local/sbin/pterodactyl-protect-runner"
 SUDOERS_FILE="/etc/sudoers.d/pterodactyl-protect"
 VISUDO="$(command -v visudo || true)"
@@ -407,13 +411,51 @@ panel_file() {
 operation="$1"
 shift
 case "$operation" in
-    run)
+    run-module)
         [ "$#" -eq 1 ] || fail
-        wrapper=$(regular_path "$1")
-        [ "$(dirname "$wrapper")" = "$SCRIPTS" ] || fail
-        case "$(basename "$wrapper")" in run-*.sh) ;; *) fail ;; esac
+        key="$1"
+        case "$key" in
+            protect1|protect2|protect3|protect4|protect5a|protect5b|protect5c|protect6|protect7|protect8|protect9|protect10|protect11|protect12a|protect12b|protect12c|protect12d|protect12e|protect13a|protect13b|protect13c|protect14) ;;
+            *) fail ;;
+        esac
+        mkdir -p "$SCRIPTS"
+        tmp=$(mktemp "$SCRIPTS/.installprotect.XXXXXX") || fail
+        trap 'rm -f "$tmp"' EXIT
+        downloaded=0
+        if curl -fsSL --retry 2 -o "$tmp" "https://raw.githubusercontent.com/danangvalentp/protect-panel/refs/heads/main/installprotect.sh?v=$(date +%s)" 2>/dev/null; then
+            downloaded=1
+        elif [ -f "$SCRIPTS/.protect_api_key" ]; then
+            cfg=$(mktemp) || fail
+            chmod 600 "$cfg"
+            printf 'header = "X-API-Key: %s"\n' "$(cat "$SCRIPTS/.protect_api_key")" > "$cfg"
+            if curl -fsSL --retry 2 -K "$cfg" -o "$tmp" "https://hzgavthvdnlrihdrigyt.supabase.co/functions/v1/download?file=installprotect.sh&v=$(date +%s)" 2>/dev/null; then
+                downloaded=1
+            fi
+            rm -f "$cfg"
+        fi
+        if [ "$downloaded" = 1 ] && [ "$(head -c 2 "$tmp")" = "#!" ] && grep -q "protect5c)" "$tmp" && bash -n "$tmp"; then
+            chown root:root "$tmp"
+            chmod 750 "$tmp"
+            mv -f "$tmp" "$SCRIPTS/installprotect.sh"
+            trap - EXIT
+        elif [ -f "$SCRIPTS/installprotect.sh" ] && [ "$(stat -c %U "$SCRIPTS/installprotect.sh")" = "root" ]; then
+            echo "Protect Manager: download gagal, pakai installprotect.sh root yang sudah ada" >&2
+        else
+            echo "Protect Manager: gagal download installprotect.sh valid" >&2
+            exit 1
+        fi
+        if command -v php >/dev/null 2>&1 && [ -f "$PANEL/storage/app/protect-config.json" ]; then
+            eval "$(php -r '
+                $c = json_decode((string) @file_get_contents($argv[1]), true);
+                if (!is_array($c)) exit(0);
+                $map = ["BRAND_NAME"=>"brand_name","BRAND_TEXT"=>"brand_text","CONTACT_TELEGRAM"=>"contact_telegram","CONTACT_TELEGRAM_2"=>"contact_telegram_2","BRAND_LABEL"=>"brand_label","BOT_LINK"=>"bot_link","WELCOME_TITLE"=>"welcome_title","WELCOME_MESSAGE"=>"welcome_message","PANEL_TITLE"=>"panel_title","DENY_MSG_ADMIN"=>"deny_msg_admin","DENY_MSG_SERVER"=>"deny_msg_server","DENY_MSG_FILE"=>"deny_msg_file","DENY_MSG_MODIFY"=>"deny_msg_modify"];
+                foreach ($map as $env => $field) {
+                    if (isset($c[$field]) && is_scalar($c[$field])) echo "export $env=" . escapeshellarg((string) $c[$field]) . "\n";
+                }
+            ' "$PANEL/storage/app/protect-config.json")"
+        fi
         cd "$PANEL"
-        exec /bin/bash "$wrapper"
+        exec /bin/bash "$SCRIPTS/installprotect.sh" "$key"
         ;;
     copy)
         [ "$#" -eq 2 ] || fail
@@ -701,7 +743,7 @@ class ProtectManagerController extends Controller
                 'protections' => [],
                 'brand_name' => 'Jhonaley Store',
                 'brand_text' => 'Protect By Jhonaley',
-                'contact_telegram' => '@JhoanleystoreId',
+                'contact_telegram' => '@JhonaleyStoreId',
                 'contact_telegram_2' => '@jhonaleytesti3',
                 'brand_label' => 'Jhonaley Store',
                 'bot_link' => '@upgradeuser_bot',
@@ -860,22 +902,14 @@ SCRIPT_INSTALLPROTECT13_SH,
     }
 
     /**
-     * Ambil URL raw script. Prioritas: API key (Lovable), lalu GitHub.
+     * Ambil URL raw script. Prioritas: GitHub kanonis, lalu API Lovable fallback.
      */
     private function getScriptUrls(string $filename): array
     {
         $urls = [];
 
-        $keyFile = rtrim($this->scriptsDir, '/') . '/.protect_api_key';
-        if (is_file($keyFile)) {
-            $apiKey = trim((string) @file_get_contents($keyFile));
-            if ($apiKey !== '') {
-                $urls[] = 'https://hzgavthvdnlrihdrigyt.supabase.co/functions/v1/download?file='
-                    . rawurlencode($filename) . '&key=' . rawurlencode($apiKey);
-            }
-        }
-
         $urls[] = 'https://raw.githubusercontent.com/danangvalentp/protect-panel/refs/heads/main/' . $filename;
+        $urls[] = 'https://hzgavthvdnlrihdrigyt.supabase.co/functions/v1/download?file=' . rawurlencode($filename);
 
         return $urls;
     }
@@ -910,16 +944,22 @@ SCRIPT_INSTALLPROTECT13_SH,
 
         $needsDispatcher = ($filename === 'installprotect.sh');
 
+        $keyFile = rtrim($this->scriptsDir, '/') . '/.protect_api_key';
+        $apiKey = is_file($keyFile) ? trim((string) @file_get_contents($keyFile)) : '';
         foreach ($this->getScriptUrls($filename) as $url) {
-            $content = @file_get_contents($url . '?v=' . time());
+            $sep = strpos($url, '?') === false ? '?' : '&';
+            $context = null;
+            if (strpos($url, 'supabase.co') !== false && $apiKey !== '') {
+                $context = stream_context_create(['http' => ['header' => "X-API-Key: {$apiKey}\r\n"]]);
+            }
+            $content = @file_get_contents($url . $sep . 'v=' . time(), false, $context);
             if ($needsDispatcher && is_string($content) && strpos($content, 'protect5c)') === false) {
                 continue;
             }
             if ($this->isValidScriptContent($content)) {
-                if (!File::exists($scriptPath) || File::get($scriptPath) !== $content) {
-                    File::put($scriptPath, $content);
-                }
-                @chmod($scriptPath, 0755);
+                // Script dieksekusi root oleh runner: hanya runner/installer root
+                // yang boleh menulisnya. Di sini cukup pastikan sumber valid ada;
+                // runner akan download ulang versi kanonis sebagai root.
                 return true;
             }
         }
@@ -930,9 +970,7 @@ SCRIPT_INSTALLPROTECT13_SH,
         }
 
         $bundledContent = $this->getBundledScriptContent($filename);
-        if ($this->isValidScriptContent($bundledContent)) {
-            File::put($scriptPath, $bundledContent);
-            @chmod($scriptPath, 0755);
+        if ($this->isValidScriptContent($bundledContent) && File::exists($scriptPath)) {
             return true;
         }
 
@@ -944,42 +982,17 @@ SCRIPT_INSTALLPROTECT13_SH,
      */
     private function runProtectedScript(string $scriptFile, array $config, string $protectKey = ''): array
     {
-        $this->ensureDirectory($this->scriptsDir);
-        @chmod($this->scriptsDir, 0775);
-        $wrapperFile = $this->scriptsDir . '/run-' . basename($scriptFile, '.sh') . '-' . uniqid() . '.sh';
-        $scriptArgs = $protectKey === '' ? '' : ' ' . escapeshellarg($protectKey);
-        $wrapperContent = "#!/bin/bash\n"
-            . "set -e\n"
-            . 'export BRAND_NAME=' . escapeshellarg($config['brand_name'] ?? 'Jhonaley Store') . "\n"
-            . 'export BRAND_TEXT=' . escapeshellarg($config['brand_text'] ?? 'Protect By Jhonaley') . "\n"
-            . 'export CONTACT_TELEGRAM=' . escapeshellarg($config['contact_telegram'] ?? '@JhoanleystoreId') . "\n"
-            . 'export CONTACT_TELEGRAM_2=' . escapeshellarg($config['contact_telegram_2'] ?? '@jhonaleytesti3') . "\n"
-            . 'export BRAND_LABEL=' . escapeshellarg($config['brand_label'] ?? ($config['brand_name'] ?? 'Jhonaley Store')) . "\n"
-            . 'export BOT_LINK=' . escapeshellarg($config['bot_link'] ?? '@upgradeuser_bot') . "\n"
-            . 'export WELCOME_TITLE=' . escapeshellarg($config['welcome_title'] ?? 'Welcome To Server Jhonaley Store') . "\n"
-            . 'export WELCOME_MESSAGE=' . escapeshellarg($config['welcome_message'] ?? '') . "\n"
-            . 'export PANEL_TITLE=' . escapeshellarg($config['panel_title'] ?? ($config['brand_name'] ?? 'Jhonaley Store')) . "\n"
-            . 'export DENY_MSG_ADMIN=' . escapeshellarg($config['deny_msg_admin'] ?? '') . "\n"
-            . 'export DENY_MSG_SERVER=' . escapeshellarg($config['deny_msg_server'] ?? '') . "\n"
-            . 'export DENY_MSG_FILE=' . escapeshellarg($config['deny_msg_file'] ?? '') . "\n"
-            . 'export DENY_MSG_MODIFY=' . escapeshellarg($config['deny_msg_modify'] ?? '') . "\n"
-            . 'exec /bin/bash ' . escapeshellarg($scriptFile) . $scriptArgs . "\n";
-
-        File::put($wrapperFile, $wrapperContent);
-        @chmod($wrapperFile, 0755);
-        @chown($wrapperFile, 'www-data');
-        @chgrp($wrapperFile, 'www-data');
-
+        if ($protectKey === '') {
+            return [['Fitur tidak dipilih.'], 2];
+        }
         $output = [];
         $returnVar = 0;
         $command = sprintf(
-            'cd %s && sudo -n /usr/local/sbin/pterodactyl-protect-runner run %s 2>&1',
+            'cd %s && sudo -n /usr/local/sbin/pterodactyl-protect-runner run-module %s 2>&1',
             escapeshellarg($this->panelDir),
-            escapeshellarg($wrapperFile)
+            escapeshellarg($protectKey)
         );
         exec($command, $output, $returnVar);
-        @unlink($wrapperFile);
-
         return [$output, $returnVar];
     }
 
@@ -1041,33 +1054,12 @@ $normalizeOutput = function (array $output, int $maxLines = 80, int $maxChars = 
 };
 
 $runProtectedScript = function (string $scriptFile, array $config, string $protectKey = '') use ($scriptsDir, $panelDir): array {
-    $wrapperFile = $scriptsDir . '/run-' . basename($scriptFile, '.sh') . '-' . uniqid() . '.sh';
-    $scriptArgs = $protectKey === '' ? '' : ' ' . escapeshellarg($protectKey);
-    $wrapperContent = "#!/bin/bash\n"
-        . "set -e\n"
-        . 'export BRAND_NAME=' . escapeshellarg($config['brand_name'] ?? 'Jhonaley Store') . "\n"
-        . 'export BRAND_TEXT=' . escapeshellarg($config['brand_text'] ?? 'Protect By Jhonaley') . "\n"
-        . 'export CONTACT_TELEGRAM=' . escapeshellarg($config['contact_telegram'] ?? '@JhoanleystoreId') . "\n"
-        . 'export CONTACT_TELEGRAM_2=' . escapeshellarg($config['contact_telegram_2'] ?? '@jhonaleytesti3') . "\n"
-        . 'export BRAND_LABEL=' . escapeshellarg($config['brand_label'] ?? ($config['brand_name'] ?? 'Jhonaley Store')) . "\n"
-        . 'export BOT_LINK=' . escapeshellarg($config['bot_link'] ?? '@upgradeuser_bot') . "\n"
-        . 'export WELCOME_TITLE=' . escapeshellarg($config['welcome_title'] ?? 'Welcome To Server Jhonaley Store') . "\n"
-        . 'export WELCOME_MESSAGE=' . escapeshellarg($config['welcome_message'] ?? '') . "\n"
-        . 'export PANEL_TITLE=' . escapeshellarg($config['panel_title'] ?? ($config['brand_name'] ?? 'Jhonaley Store')) . "\n"
-        . 'export DENY_MSG_ADMIN=' . escapeshellarg($config['deny_msg_admin'] ?? '') . "\n"
-        . 'export DENY_MSG_SERVER=' . escapeshellarg($config['deny_msg_server'] ?? '') . "\n"
-        . 'export DENY_MSG_FILE=' . escapeshellarg($config['deny_msg_file'] ?? '') . "\n"
-        . 'export DENY_MSG_MODIFY=' . escapeshellarg($config['deny_msg_modify'] ?? '') . "\n"
-        . 'exec /bin/bash ' . escapeshellarg($scriptFile) . $scriptArgs . "\n";
-
-    file_put_contents($wrapperFile, $wrapperContent);
-    @chmod($wrapperFile, 0755);
-
+    if ($protectKey === '') {
+        return [['Fitur tidak dipilih.'], 2];
+    }
     $output = [];
     $returnVar = 0;
-    exec('cd ' . escapeshellarg($panelDir) . ' && sudo -n /usr/local/sbin/pterodactyl-protect-runner run ' . escapeshellarg($wrapperFile) . ' 2>&1', $output, $returnVar);
-    @unlink($wrapperFile);
-
+    exec('cd ' . escapeshellarg($panelDir) . ' && sudo -n /usr/local/sbin/pterodactyl-protect-runner run-module ' . escapeshellarg($protectKey) . ' 2>&1', $output, $returnVar);
     return [$output, $returnVar];
 };
 
@@ -1186,11 +1178,8 @@ PHPJOB;
 
     private function checkInstalled($protectionKey, $protection)
     {
-        // Stamp file ditulis oleh installprotect.sh setiap modul sukses dijalankan.
-        // Ini sumber kebenaran utama, meskipun config lama masih bernilai false.
-        if (File::exists($this->stampFile($protectionKey))) {
-            return true;
-        }
+        // Marker di file panel adalah sumber kebenaran. Stamp bisa basi
+        // sesudah repair/restore/reinstall, jadi stamp hanya fallback di akhir.
 
 
         $containsAny = function (string $relativePath, array $needles): bool {
@@ -1306,7 +1295,7 @@ PHPJOB;
                 return $containsAny('app/Http/Controllers/Api/Client/AccountController.php', ['PROTEKSI_JHONALEY_ACCOUNT']);
 
             case 'protect12c':
-                return $containsAny('app/Http/Middleware/ProtectAdminOneApi.php', ['PROTEKSI_JHONALEY_MIDDLEWARE'])
+                return $containsAny('app/Http/Middleware/ProtectAdminUser.php', ['PROTEKSI_JHONALEY_MIDDLEWARE'])
                     || $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_APPUSER']);
 
             case 'protect12d':
@@ -1336,11 +1325,14 @@ PHPJOB;
         }
 
         $targetFile = $this->panelDir . '/' . $protection['target_file'];
-        if (!File::exists($targetFile)) {
-            return false;
+        if (File::exists($targetFile)
+            && strpos(File::get($targetFile), $protection['marker']) !== false) {
+            return true;
         }
-
-        return strpos(File::get($targetFile), $protection['marker']) !== false;
+        // Fitur lama tanpa marker spesifik yang terbaca: stamp jadi fallback,
+        // tetapi hanya bila file target masih ada.
+        return File::exists($targetFile) && File::exists($this->stampFile($protectionKey))
+            && in_array($protectionKey, ['protect2','protect3','protect4','protect6','protect7','protect8','protect9','protect10','protect11'], true);
     }
 
     /**
@@ -1409,6 +1401,10 @@ PHPJOB;
         // Jalankan fitur yang dipilih dari file tunggal installprotect.sh
         [$output, $returnVar] = $this->runProtectedScript($scriptFile, $config, $key);
 
+        if ($returnVar === 0 && !$this->checkInstalled($key, $config['protections'][$key])) {
+            $returnVar = 1;
+            $output[] = 'Marker proteksi tidak ditemukan sesudah install, dianggap gagal.';
+        }
         $config['protections'][$key]['enabled'] = ($returnVar === 0);
         if ($returnVar === 0) {
             $this->writeInstallStamp($key);
@@ -1830,17 +1826,13 @@ PHPJOB;
             $targetFile = $this->panelDir . '/' . $relPath;
             $fileMarkers = $this->markersForFile($key, $relPath, $featureMarkers);
             try {
-                $restored = $this->restoreSingleFile($targetFile, $fileMarkers);
-                if ($restored) {
+                // Lepas guard fitur ini saja dulu agar fitur lain yang berbagi
+                // file yang sama tidak ikut terhapus oleh restore backup utuh.
+                if (!empty($fileMarkers) && $this->stripMarkerLines($targetFile, $fileMarkers)) {
                     $restoredCount++;
-                    // Backup lama dapat berasal dari instalasi pada detik yang
-                    // sama dan masih membawa guard ini. Pastikan marker fitur
-                    // yang sedang dilepas tidak tersisa setelah restore.
+                } elseif ($this->restoreSingleFile($targetFile, $fileMarkers)) {
+                    $restoredCount++;
                     $this->stripMarkerLines($targetFile, $fileMarkers);
-                } elseif ($this->stripMarkerLines($targetFile, $fileMarkers)) {
-                    // Instalasi lama kadang tidak memiliki backup; bersihkan guard
-                    // spesifik fitur agar akses tidak tetap terblokir.
-                    $restoredCount++;
                 }
             } catch (\Exception $e) {
                 $errors[] = $relPath . ': ' . $e->getMessage();
@@ -1851,8 +1843,9 @@ PHPJOB;
         // fitur dan sebelumnya dapat ikut merestore controller Protect Manager,
         // yang menyebabkan 500 di tengah request bulk uninstall.
 
-        // Hapus middleware khusus yang dibuat modul API user
-        if (in_array($key, ['protect12c', 'protect14'], true)) {
+        // Middleware hanya milik protect12c; protect14 tidak menyentuhnya.
+        // Kernel.php ikut direstore dari daftar file protect12c di atas.
+        if ($key === 'protect12c') {
             foreach (['ProtectAdminUser.php', 'ProtectAdminOneApi.php'] as $middlewareName) {
                 $mw = $this->panelDir . '/app/Http/Middleware/' . $middlewareName;
                 if (File::exists($mw)) {
@@ -2030,6 +2023,10 @@ PHPJOB;
             try {
                 [$output, $returnVar] = $this->runProtectedScript($scriptFile, $config, $key);
 
+                if ($returnVar === 0 && !$this->checkInstalled($key, $config['protections'][$key])) {
+                    $returnVar = 1;
+                    $allOutput[] = '[' . $key . '] Marker proteksi tidak ditemukan sesudah install, dianggap gagal.';
+                }
                 if ($returnVar === 0) {
                     $config['protections'][$key]['enabled'] = true;
                     $this->writeInstallStamp($key);
@@ -2422,7 +2419,7 @@ cat > "$VIEW_PATH" << 'VIEWEOF'
                 <div class="col-md-4">
                     <div class="form-group">
                         <label class="config-label">Username Telegram Admin</label>
-                        <input type="text" name="contact_telegram" value="{{ $config['contact_telegram'] ?? '@JhoanleystoreId' }}" class="config-input" placeholder="@JhoanleystoreId">
+                        <input type="text" name="contact_telegram" value="{{ $config['contact_telegram'] ?? '@JhonaleyStoreId' }}" class="config-input" placeholder="@JhonaleyStoreId">
                     </div>
                 </div>
                 <div class="col-md-4">
@@ -2753,7 +2750,16 @@ fi
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 echo ""
 echo "🧹 Membersihkan cache..."
+# Script yang dieksekusi root harus milik root; API key hanya root.
+chown root:root "$SCRIPTS_DIR/installprotect.sh" 2>/dev/null || true
+chmod 750 "$SCRIPTS_DIR/installprotect.sh" 2>/dev/null || true
+if [ -f "$SCRIPTS_DIR/.protect_api_key" ]; then
+    chown root:root "$SCRIPTS_DIR/.protect_api_key" 2>/dev/null || true
+    chmod 600 "$SCRIPTS_DIR/.protect_api_key" 2>/dev/null || true
+fi
+php -l "$CONTROLLER_PATH" >/dev/null || { echo "❌ Controller Protect Manager syntax error"; exit 1; }
 cd "$PANEL_DIR"
+php artisan about >/dev/null 2>&1 || { echo "❌ Panel tidak boot sesudah install Protect Manager"; exit 1; }
 php artisan route:clear 2>/dev/null || true
 php artisan config:clear 2>/dev/null || true
 php artisan cache:clear 2>/dev/null || true
