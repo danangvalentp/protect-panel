@@ -1,87 +1,255 @@
 #!/bin/bash
 set -uo pipefail
 PANEL="${PANEL_DIR:-/var/www/pterodactyl}"
+BACKUP_DIR="${BACKUP_DIR:-/root}"
+RUNNER="${PROTECT_RUNNER:-/usr/local/sbin/pterodactyl-protect-runner}"
+SUDOERS="${PROTECT_SUDOERS:-/etc/sudoers.d/pterodactyl-protect}"
+PHP_BIN="${PHP_BIN:-php}"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 [ -f "$PANEL/artisan" ] && [ -f "$PANEL/.env" ] || { echo "PANEL_TIDAK_KETEMU: $PANEL"; exit 1; }
-[ "$(id -u)" = "0" ] || { echo "Jalankan sebagai root"; exit 1; }
+if [ "${UNINSTALLPROTECT_TEST:-}" != "1" ] && [ "$(id -u)" != "0" ]; then echo "Jalankan sebagai root"; exit 1; fi
+command -v "$PYTHON_BIN" >/dev/null 2>&1 || { echo "PYTHON3_TIDAK_ADA: uninstall dibatalkan agar tema tidak rusak"; exit 1; }
+command -v "$PHP_BIN" >/dev/null 2>&1 || { echo "PHP_TIDAK_ADA"; exit 1; }
 cd "$PANEL" || exit 1
 TS=$(date +%Y%m%d-%H%M%S)
-BACKUP="/root/jhonaley-protect-uninstall-backup-$TS.tar.gz"
+mkdir -p "$BACKUP_DIR" || { echo "BACKUP_DIR_GAGAL: $BACKUP_DIR"; exit 4; }
+BACKUP="$BACKUP_DIR/jhonaley-protect-uninstall-backup-$TS.tar.gz"
+SYSBACKUP="$BACKUP_DIR/jhonaley-protect-uninstall-system-$TS"
 TMPD=$(mktemp -d /tmp/jhonaley-unprotect.XXXXXX) || exit 1
 trap 'rm -rf "$TMPD"' EXIT
+FILES="app/Services/Servers/ServerDeletionService.php app/Models/Server.php app/Http/Controllers/Api/Application/Servers/ServerController.php app/Http/Controllers/Admin/UserController.php resources/views/admin/users/index.blade.php app/Http/Controllers/Admin/LocationController.php app/Http/Controllers/Api/Application/Locations/LocationController.php app/Http/Controllers/Admin/Nodes/NodeController.php app/Http/Controllers/Admin/Nodes/NodeViewController.php app/Http/Controllers/Admin/Nodes/NodeSettingsController.php app/Http/Controllers/Admin/Nodes/NodeConfigurationController.php app/Http/Controllers/Admin/Nodes/NodeAutoDeployController.php app/Http/Controllers/Admin/Nodes/AllocationsController.php app/Http/Controllers/Admin/Nests/NestController.php app/Http/Controllers/Admin/Nests/EggController.php resources/views/partials/admin/sidebar.blade.php resources/views/layouts/admin.blade.php resources/views/layouts/app.blade.php resources/views/layouts/master.blade.php resources/views/templates/wrapper.blade.php app/Http/Controllers/Admin/Settings/IndexController.php app/Http/Controllers/Admin/Settings/MailController.php app/Http/Controllers/Admin/Settings/AdvancedController.php app/Http/Controllers/Api/Client/Servers/FileController.php app/Http/Controllers/Api/Client/Servers/FileUploadController.php app/Http/Controllers/Api/Client/Servers/ServerController.php app/Services/Servers/DetailsModificationService.php resources/views/admin/servers/index.blade.php resources/views/admin/servers/view/index.blade.php app/Http/Controllers/Admin/Servers/ServerController.php app/Http/Controllers/Api/Client/AccountController.php app/Http/Controllers/Api/Application/Users/UserController.php app/Http/Kernel.php app/Http/Controllers/Admin/ApiController.php resources/views/admin/api/index.blade.php app/Http/Controllers/Api/Client/Users/UserController.php app/Services/Users/UserCreationService.php app/Services/Users/UserUpdateService.php app/Services/Users/UserDeletionService.php app/Models/User.php routes/admin.php"
+MARKER_RE='PROTEKSI_JHONALEY|PROTEKSI_NESTS_SIDEBAR|PROTEKSI_NODES_SIDEBAR|BRANDING_JHONALEY|WELCOME_JHONALEY|ProtectManagerController|admin\.protect-manager|ProtectAdminUser|ProtectAdminOneApi'
 VERSION=$(grep -oE "'version'[^,]*" config/app.php 2>/dev/null | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1)
-if [ -n "$VERSION" ]; then
-  URL="https://github.com/pterodactyl/panel/releases/download/v$VERSION/panel.tar.gz"
+if [ -n "${STOCK_TARBALL:-}" ]; then
+  [ -f "$STOCK_TARBALL" ] || { echo "STOCK_TARBALL_TIDAK_KETEMU: $STOCK_TARBALL"; exit 2; }
+  cp -f "$STOCK_TARBALL" "$TMPD/panel.tar.gz" || { echo "STOCK_TARBALL_GAGAL_DIBACA"; exit 2; }
+  echo "Panel resmi bersih dari file lokal: $STOCK_TARBALL"
 else
-  URL="https://github.com/pterodactyl/panel/releases/latest/download/panel.tar.gz"
+  [ -n "$VERSION" ] || { echo "VERSI_PANEL_TIDAK_KETEMU: uninstall dibatalkan, tidak memakai panel latest"; exit 2; }
+  URL="https://github.com/pterodactyl/panel/releases/download/v$VERSION/panel.tar.gz"
+  echo "Download panel resmi versi sama: $URL"
+  curl -fsSL --retry 2 -o "$TMPD/panel.tar.gz" "$URL" || { echo "DOWNLOAD_PANEL_GAGAL"; exit 2; }
 fi
-echo "Download panel resmi: $URL"
-curl -fsSL --retry 2 -o "$TMPD/panel.tar.gz" "$URL" || { echo "DOWNLOAD_PANEL_GAGAL"; exit 2; }
 tar -tzf "$TMPD/panel.tar.gz" > "$TMPD/list.txt" || { echo "ARSIP_PANEL_RUSAK"; exit 3; }
 grep -qx "artisan" "$TMPD/list.txt" || grep -qx "./artisan" "$TMPD/list.txt" || { echo "ARSIP_PANEL_TIDAK_VALID"; exit 3; }
 mkdir -p "$TMPD/stock" && tar -xzf "$TMPD/panel.tar.gz" -C "$TMPD/stock" || { echo "EKSTRAK_PANEL_GAGAL"; exit 3; }
 [ -f "$TMPD/stock/artisan" ] || { echo "ARSIP_PANEL_TIDAK_VALID"; exit 3; }
-tar -czf "$BACKUP" --ignore-failed-read app resources routes config storage/app/protect-config.json storage/app/protect-scripts storage/protect-installed 2>/dev/null
+for f in $FILES; do
+  if [ -f "$TMPD/stock/$f" ] && grep -qE "$MARKER_RE" "$TMPD/stock/$f"; then
+    echo "PANEL_BERSIH_MENGANDUNG_PROTECT: $f"
+    exit 3
+  fi
+done
+echo "Panel bersih terverifikasi: tidak ada marker Protect di file resmi."
+theme_manifest() {
+  local out="$1"
+  : > "$out"
+  for d in .blueprint/extensions public/assets/extensions; do
+    if [ -d "$PANEL/$d" ]; then
+      (cd "$PANEL" && find "$d" -type f -print0 | sort -z | xargs -0 sha256sum 2>/dev/null) >> "$out"
+    fi
+  done
+}
+theme_manifest "$TMPD/theme-before.txt"
+THEME_LIST=""
+if [ -d "$PANEL/.blueprint/extensions" ]; then
+  THEME_LIST=$(ls "$PANEL/.blueprint/extensions" 2>/dev/null | tr '\n' ' ')
+fi
+echo "Tema/extension sebelum: ${THEME_LIST:-tidak ada}"
+BACKUP_ITEMS=""
+for item in app resources routes config .blueprint public/assets/extensions storage/app/protect-config.json storage/app/protect-scripts storage/protect-installed; do
+  [ -e "$PANEL/$item" ] && BACKUP_ITEMS="$BACKUP_ITEMS $item"
+done
+tar -czf "$BACKUP" --ignore-failed-read $BACKUP_ITEMS 2>/dev/null
 [ -s "$BACKUP" ] || { echo "BACKUP_GAGAL"; exit 4; }
-echo "Backup: $BACKUP"
-SYSBACKUP="/root/jhonaley-protect-uninstall-system-$TS"
-mkdir -p "$SYSBACKUP"
-[ -f /usr/local/sbin/pterodactyl-protect-runner ] && cp -a /usr/local/sbin/pterodactyl-protect-runner "$SYSBACKUP/pterodactyl-protect-runner"
-[ -f /etc/sudoers.d/pterodactyl-protect ] && cp -a /etc/sudoers.d/pterodactyl-protect "$SYSBACKUP/pterodactyl-protect.sudoers"
+tar -tzf "$BACKUP" > "$TMPD/backup-list.txt" || { echo "BACKUP_RUSAK: $BACKUP"; exit 4; }
+for need in app/ resources/ routes/; do
+  grep -q "^$need" "$TMPD/backup-list.txt" || { echo "BACKUP_TIDAK_LENGKAP: $need tidak ada di $BACKUP"; exit 4; }
+done
+if [ -d "$PANEL/.blueprint" ]; then
+  grep -q "^\.blueprint/" "$TMPD/backup-list.txt" || { echo "BACKUP_TIDAK_LENGKAP: .blueprint tidak ada di $BACKUP"; exit 4; }
+fi
+echo "Backup terverifikasi (hanya untuk rollback, bukan sumber file bersih): $BACKUP"
+sha256sum "$BACKUP"
+mkdir -p "$SYSBACKUP" || { echo "BACKUP_SYSTEM_GAGAL"; exit 4; }
+if [ -f "$RUNNER" ]; then
+  cp -a "$RUNNER" "$SYSBACKUP/pterodactyl-protect-runner" || { echo "BACKUP_RUNNER_GAGAL"; exit 4; }
+  cmp -s "$RUNNER" "$SYSBACKUP/pterodactyl-protect-runner" || { echo "BACKUP_RUNNER_TIDAK_SAMA"; exit 4; }
+fi
+if [ -f "$SUDOERS" ]; then
+  cp -a "$SUDOERS" "$SYSBACKUP/pterodactyl-protect.sudoers" || { echo "BACKUP_SUDOERS_GAGAL"; exit 4; }
+  cmp -s "$SUDOERS" "$SYSBACKUP/pterodactyl-protect.sudoers" || { echo "BACKUP_SUDOERS_TIDAK_SAMA"; exit 4; }
+fi
 restore_system_files() {
   if [ -f "$SYSBACKUP/pterodactyl-protect-runner" ]; then
-    install -o root -g root -m 755 "$SYSBACKUP/pterodactyl-protect-runner" /usr/local/sbin/pterodactyl-protect-runner 2>/dev/null || true
+    mkdir -p "$(dirname "$RUNNER")" 2>/dev/null || true
+    install -m 755 "$SYSBACKUP/pterodactyl-protect-runner" "$RUNNER" 2>/dev/null || cp -a "$SYSBACKUP/pterodactyl-protect-runner" "$RUNNER" 2>/dev/null || true
   fi
   if [ -f "$SYSBACKUP/pterodactyl-protect.sudoers" ]; then
-    install -o root -g root -m 440 "$SYSBACKUP/pterodactyl-protect.sudoers" /etc/sudoers.d/pterodactyl-protect 2>/dev/null || true
+    mkdir -p "$(dirname "$SUDOERS")" 2>/dev/null || true
+    install -m 440 "$SYSBACKUP/pterodactyl-protect.sudoers" "$SUDOERS" 2>/dev/null || cp -a "$SYSBACKUP/pterodactyl-protect.sudoers" "$SUDOERS" 2>/dev/null || true
   fi
 }
 rollback() {
-  echo "ROLLBACK dari $BACKUP"
-  tar -xzf "$BACKUP" -C "$PANEL" 2>/dev/null
-  restore_system_files
-  chown -R www-data:www-data "$PANEL/app" "$PANEL/resources" "$PANEL/routes" 2>/dev/null
-  php artisan up >/dev/null 2>&1 || true
-}
-FILES="app/Services/Servers/ServerDeletionService.php app/Models/Server.php app/Http/Controllers/Api/Application/Servers/ServerController.php app/Http/Controllers/Admin/UserController.php resources/views/admin/users/index.blade.php app/Http/Controllers/Admin/LocationController.php app/Http/Controllers/Admin/Nodes/NodeController.php app/Http/Controllers/Admin/Nodes/NodeViewController.php app/Http/Controllers/Admin/Nests/NestController.php app/Http/Controllers/Admin/Nests/EggController.php resources/views/partials/admin/sidebar.blade.php resources/views/layouts/admin.blade.php resources/views/layouts/app.blade.php resources/views/templates/wrapper.blade.php resources/views/layouts/master.blade.php app/Http/Controllers/Admin/Settings/IndexController.php app/Http/Controllers/Api/Client/Servers/FileController.php app/Http/Controllers/Api/Client/Servers/ServerController.php app/Services/Servers/DetailsModificationService.php resources/views/admin/servers/index.blade.php resources/views/admin/servers/view/index.blade.php app/Http/Controllers/Api/Client/AccountController.php app/Http/Controllers/Api/Application/Users/UserController.php app/Http/Kernel.php app/Http/Controllers/Admin/ApiController.php resources/views/admin/api/index.blade.php app/Http/Controllers/Api/Client/Users/UserController.php app/Services/Users/UserCreationService.php app/Services/Users/UserUpdateService.php app/Services/Users/UserDeletionService.php app/Models/User.php routes/admin.php"
-php artisan down >/dev/null 2>&1 || true
-for f in $FILES; do
-  if [ -f "$TMPD/stock/$f" ]; then
-    mkdir -p "$PANEL/$(dirname "$f")"
-    cp -f "$TMPD/stock/$f" "$PANEL/$f" || { rollback; echo "RESTORE_GAGAL $f"; exit 5; }
+  echo "ROLLBACK dari backup terverifikasi: $BACKUP"
+  if tar -tzf "$BACKUP" >/dev/null 2>&1; then
+    tar -xzf "$BACKUP" -C "$PANEL" 2>/dev/null
+  else
+    echo "ROLLBACK_GAGAL: backup rusak $BACKUP"
   fi
+  restore_system_files
+  if id www-data >/dev/null 2>&1; then
+    chown -R www-data:www-data "$PANEL/app" "$PANEL/resources" "$PANEL/routes" 2>/dev/null || true
+  fi
+  "$PHP_BIN" artisan up >/dev/null 2>&1 || true
+}
+cat > "$TMPD/merge.py" <<'PYEOF'
+import difflib
+import os
+import re
+import sys
+
+stock_path, current_path = sys.argv[1], sys.argv[2]
+with open(stock_path, encoding="utf-8", errors="surrogateescape") as fh:
+    stock = fh.readlines()
+with open(current_path, encoding="utf-8", errors="surrogateescape") as fh:
+    current = fh.readlines()
+pattern = re.compile(
+    r"PROTEKSI_|BRANDING_JHONALEY|WELCOME_JHONALEY|ProtectManager|protect-manager|"
+    r"ProtectAdmin|protect-config|protect-scripts|jhonaley|"
+    r"auth\(\)->user\(\)->id\s*(===|!==|==|!=)\s*1|"
+    r"Auth::user\(\)->id\s*(===|!==|==|!=)\s*1|"
+    r"root_admin",
+    re.IGNORECASE,
+)
+theme_pattern = re.compile(r"blueprint|abyss|lumen|techtyl|darkenate|neverpanel|extensions/", re.IGNORECASE)
+guard_body = re.compile(r"abort\s*\(|DisplayException|^\s*@endif\s*$|^\s*}\s*$", re.IGNORECASE)
+def protect_block(lines):
+    if len(lines) == 1 and re.match(r"^\s*(@endif|})\s*$", lines[0]):
+        return True
+    return any(pattern.search(line) for line in lines)
+def clean_line(line):
+    line = re.sub(r",\s*\\?App\\Http\\Middleware\\Protect\w+::class", "", line)
+    line = re.sub(r"\\?App\\Http\\Middleware\\Protect\w+::class\s*,\s*", "", line)
+    line = re.sub(r",\s*'Protect\w+'", "", line)
+    line = re.sub(r"'Protect\w+'\s*,\s*", "", line)
+    return line
+def kept_lines(lines):
+    if not protect_block(lines):
+        return list(lines)
+    if not any(theme_pattern.search(line) for line in lines):
+        return []
+    kept = []
+    for line in lines:
+        if pattern.search(line) and theme_pattern.search(line):
+            cleaned = clean_line(line)
+            if cleaned.strip() and not pattern.search(cleaned):
+                kept.append(cleaned)
+        elif pattern.search(line):
+            continue
+        elif guard_body.search(line):
+            continue
+        else:
+            kept.append(line)
+    return kept
+out = []
+matcher = difflib.SequenceMatcher(a=stock, b=current, autojunk=False)
+for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    if tag == "equal":
+        out.extend(stock[i1:i2])
+    elif tag == "delete":
+        out.extend(stock[i1:i2])
+    elif tag == "insert":
+        out.extend(kept_lines(current[j1:j2]))
+    elif tag == "replace":
+        kept = kept_lines(current[j1:j2])
+        stock_block = stock[i1:i2]
+        if kept and len(kept) == len(stock_block) and all(
+            ("=" in a and "=" in b and a.split("=", 1)[0].strip() == b.split("=", 1)[0].strip())
+            for a, b in zip(stock_block, kept)
+        ):
+            out.extend(kept)
+        else:
+            out.extend(stock_block)
+            out.extend(kept)
+tmp_path = current_path + ".jhonaley-unprotect-tmp"
+with open(tmp_path, "w", encoding="utf-8", errors="surrogateescape") as fh:
+    fh.writelines(out)
+os.replace(tmp_path, current_path)
+PYEOF
+"$PYTHON_BIN" -m py_compile "$TMPD/merge.py" || { echo "MERGE_SCRIPT_RUSAK"; exit 5; }
+merge_file() {
+  local f="$1"
+  if [ ! -f "$TMPD/stock/$f" ]; then
+    if [ -f "$PANEL/$f" ] && grep -qE "$MARKER_RE" "$PANEL/$f"; then
+      echo "FILE_BERSIH_TIDAK_ADA_DI_PANEL_RESMI: $f"
+      return 1
+    fi
+    return 0
+  fi
+  mkdir -p "$PANEL/$(dirname "$f")"
+  if [ ! -f "$PANEL/$f" ]; then
+    cp -f "$TMPD/stock/$f" "$PANEL/$f" || return 1
+    return 0
+  fi
+  "$PYTHON_BIN" "$TMPD/merge.py" "$TMPD/stock/$f" "$PANEL/$f" || return 1
+  return 0
+}
+"$PHP_BIN" artisan down >/dev/null 2>&1 || true
+for f in $FILES; do
+  merge_file "$f" || { rollback; echo "RESTORE_GAGAL $f"; exit 5; }
 done
 for f in app/Http/Requests/Api/Application/Users/*.php; do
   [ -f "$f" ] || continue
-  if [ -f "$TMPD/stock/$f" ]; then cp -f "$TMPD/stock/$f" "$PANEL/$f" || { rollback; echo "RESTORE_GAGAL $f"; exit 5; }; fi
+  merge_file "$f" || { rollback; echo "RESTORE_GAGAL $f"; exit 5; }
+done
+EXTRA_FILES=$(grep -rlE --exclude='*.bak_*' "$MARKER_RE" app resources routes 2>/dev/null || true)
+for f in $EXTRA_FILES; do
+  case "$f" in
+    app/Http/Controllers/Admin/ProtectManagerController.php|resources/views/admin/protect-manager.blade.php|app/Http/Middleware/ProtectAdminUser.php|app/Http/Middleware/ProtectAdminOneApi.php) continue ;;
+  esac
+  merge_file "$f" || { rollback; echo "RESTORE_GAGAL $f"; exit 5; }
 done
 rm -f app/Http/Controllers/Admin/ProtectManagerController.php resources/views/admin/protect-manager.blade.php app/Http/Middleware/ProtectAdminUser.php app/Http/Middleware/ProtectAdminOneApi.php
 rm -rf storage/app/protect-scripts storage/protect-installed storage/app/protect-config.json
-rm -f /etc/sudoers.d/pterodactyl-protect /usr/local/sbin/pterodactyl-protect-runner
+rm -f "$SUDOERS" "$RUNNER"
 for f in $FILES; do
   case "$f" in
-    *.php) [ -f "$f" ] && php -l "$f" >/dev/null || { rollback; echo "PHP_SYNTAX_GAGAL $f"; exit 6; } ;;
+    *.php)
+      if [ -f "$f" ] && ! "$PHP_BIN" -l "$f" >/dev/null 2>&1; then
+        rollback; echo "PHP_SYNTAX_GAGAL $f"; exit 6
+      fi
+      ;;
   esac
 done
-chown -R www-data:www-data app resources routes storage bootstrap/cache 2>/dev/null || true
+theme_manifest "$TMPD/theme-after.txt"
+if ! cmp -s "$TMPD/theme-before.txt" "$TMPD/theme-after.txt"; then
+  rollback; echo "TEMA_BERUBAH: file tema/extension ikut berubah, rollback"; exit 8
+fi
+echo "Tema/extension utuh: ${THEME_LIST:-tidak ada}"
+if id www-data >/dev/null 2>&1; then
+  chown -R www-data:www-data app resources routes storage bootstrap/cache 2>/dev/null || true
+fi
 chmod -R 775 storage bootstrap/cache 2>/dev/null || true
-php artisan view:clear >/dev/null 2>&1
-php artisan config:clear >/dev/null 2>&1
-php artisan route:clear >/dev/null 2>&1
-php artisan about >/dev/null 2>&1 || { rollback; echo "PANEL_TIDAK_BOOT"; exit 7; }
-if grep -rq --exclude='*.bak_*' "ProtectManagerController\|admin.protect-manager" routes app/Http/Controllers/Admin 2>/dev/null; then
+"$PHP_BIN" artisan view:clear >/dev/null 2>&1 || true
+"$PHP_BIN" artisan config:clear >/dev/null 2>&1 || true
+"$PHP_BIN" artisan route:clear >/dev/null 2>&1 || true
+"$PHP_BIN" artisan about >/dev/null 2>&1 || { rollback; echo "PANEL_TIDAK_BOOT"; exit 7; }
+if grep -rqE --exclude='*.bak_*' "ProtectManagerController|admin\.protect-manager" routes app/Http/Controllers/Admin 2>/dev/null; then
   rollback; echo "SISA_PROTECT_ROUTE_CONTROLLER"; exit 8
 fi
-if [ -e storage/app/protect-scripts ] || [ -e /etc/sudoers.d/pterodactyl-protect ] || [ -e /usr/local/sbin/pterodactyl-protect-runner ]; then
+if [ -e storage/app/protect-scripts ] || [ -e storage/protect-installed ] || [ -e storage/app/protect-config.json ] || [ -e "$SUDOERS" ] || [ -e "$RUNNER" ]; then
   rollback; echo "SISA_PROTECT_FILE"; exit 8
 fi
-SISA_MARKER=$(grep -rlE --exclude='*.bak_*' 'PROTEKSI_JHONALEY|BRANDING_JHONALEY|WELCOME_JHONALEY|PROTEKSI_(NESTS|NODES|LOCATIONS)_SIDEBAR' app resources routes 2>/dev/null || true)
+SISA_MARKER=$(grep -rlE --exclude='*.bak_*' "$MARKER_RE" app resources routes 2>/dev/null || true)
 if [ -n "$SISA_MARKER" ]; then
   echo "SISA_MARKER_GUARD:"
   echo "$SISA_MARKER"
   rollback; echo "SISA_MARKER_GUARD"; exit 8
 fi
-php artisan queue:restart >/dev/null 2>&1 || true
-php artisan up >/dev/null 2>&1 || { rollback; echo "PANEL_UP_GAGAL"; exit 9; }
+"$PHP_BIN" artisan queue:restart >/dev/null 2>&1 || true
+"$PHP_BIN" artisan up >/dev/null 2>&1 || { rollback; echo "PANEL_UP_GAGAL"; exit 9; }
 echo "PROTECT_UNINSTALL_OK"
 echo "Backup tersimpan: $BACKUP"
 echo "Backup runner/sudoers tersimpan: $SYSBACKUP"
+echo "Tema tetap: ${THEME_LIST:-tidak ada}"
