@@ -159,14 +159,14 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
         "protect3": {
             "name": "Anti Akses Location",
             "description": "Memblokir akses menu Location untuk admin selain ID 1",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_LOCATION_GUARD",
             "target_file": "app/Http/Controllers/Admin/LocationController.php",
             "enabled": false
         },
         "protect4": {
             "name": "Anti Akses Nodes",
             "description": "Memblokir akses menu Nodes untuk admin selain ID 1",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_NODES_GUARD",
             "target_file": "app/Http/Controllers/Admin/Nodes/NodeController.php",
             "enabled": false
         },
@@ -206,42 +206,42 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
         "protect6": {
             "name": "Anti Akses Settings",
             "description": "Memblokir akses Settings panel untuk admin selain ID 1",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_SETTINGS_GUARD",
             "target_file": "app/Http/Controllers/Admin/Settings/IndexController.php",
             "enabled": false
         },
         "protect7": {
             "name": "Anti Akses Server File",
             "description": "Proteksi file controller server dari akses tidak sah",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_SERVER_FILE_GUARD",
             "target_file": "app/Http/Controllers/Api/Client/Servers/FileController.php",
             "enabled": false
         },
         "protect8": {
             "name": "Anti Akses Server Controller",
             "description": "Proteksi server controller dari akses tidak sah",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_SERVER_CTRL_GUARD",
             "target_file": "app/Http/Controllers/Api/Client/Servers/ServerController.php",
             "enabled": false
         },
         "protect9": {
             "name": "Anti Modifikasi Server",
             "description": "Mencegah modifikasi detail server oleh admin lain",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_MODIFY_SERVER_GUARD",
             "target_file": "app/Services/Servers/DetailsModificationService.php",
             "enabled": false
         },
         "protect10": {
             "name": "Anti Tautan Server (v1)",
             "description": "Mencegah perubahan tautan/link server di admin panel",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_SERVERS_V1",
             "target_file": "resources/views/admin/servers/index.blade.php",
             "enabled": false
         },
         "protect11": {
             "name": "Anti Tautan Server (v2)",
             "description": "Versi lanjutan proteksi tautan server",
-            "marker": "PROTEKSI_JHONALEY",
+            "marker": "PROTEKSI_JHONALEY_SERVERS_V2",
             "target_file": "resources/views/admin/servers/index.blade.php",
             "enabled": false
         },
@@ -319,7 +319,7 @@ cat > "$DEFAULT_CONFIG_TMP" << 'CONFIGEOF'
         "protect14": {
             "name": "Anti Create/Delete Admin Panel",
             "description": "Selain Admin ID 1 tidak bisa create admin/root_admin atau delete user/admin panel; jalur API/bot/panel.js diblokir",
-            "marker": "PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5",
+            "marker": "PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V6",
             "target_file": "app/Http/Controllers/Admin/UserController.php",
             "extra_files": [
                 "app/Http/Controllers/Api/Application/Users/UserController.php",
@@ -337,11 +337,41 @@ CONFIGEOF
 
 if [ "${PRESERVE_PROTECT_CONFIG:-0}" = "1" ] && [ -f "$CONFIG_FILE" ]; then
     echo "⚠️ Config lama dipertahankan karena PRESERVE_PROTECT_CONFIG=1"
+elif [ -f "$CONFIG_FILE" ] && [ "${RESET_PROTECT_CONFIG:-0}" != "1" ]; then
+    cp "$CONFIG_FILE" "${CONFIG_FILE}.bak_${TIMESTAMP}" 2>/dev/null || true
+    echo "📦 Backup config lama: ${CONFIG_FILE}.bak_${TIMESTAMP}"
+    MERGED_CONFIG_TMP=$(mktemp)
+    if command -v php >/dev/null 2>&1 && php -r '
+        $old = json_decode((string) @file_get_contents($argv[1]), true);
+        $new = json_decode((string) @file_get_contents($argv[2]), true);
+        if (!is_array($old) || !is_array($new)) exit(1);
+        foreach (["brand_name","brand_text","contact_telegram","contact_telegram_2","brand_label","bot_link","welcome_title","welcome_message","panel_title","deny_msg_admin","deny_msg_server","deny_msg_file","deny_msg_modify"] as $f) {
+            if (isset($old[$f]) && is_string($old[$f])) $new[$f] = $old[$f];
+        }
+        if (isset($old["protections"]) && is_array($old["protections"])) {
+            foreach ($new["protections"] as $k => $prot) {
+                if (!isset($old["protections"][$k]) || !is_array($old["protections"][$k])) continue;
+                foreach (["name","description"] as $f) {
+                    if (isset($old["protections"][$k][$f]) && is_string($old["protections"][$k][$f])) $new["protections"][$k][$f] = $old["protections"][$k][$f];
+                }
+                if (isset($old["protections"][$k]["enabled"]) && is_bool($old["protections"][$k]["enabled"])) $new["protections"][$k]["enabled"] = $old["protections"][$k]["enabled"];
+            }
+        }
+        $json = json_encode($new, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ($json === false || @file_put_contents($argv[3], $json . "\n") === false) exit(1);
+    ' "$CONFIG_FILE" "$DEFAULT_CONFIG_TMP" "$MERGED_CONFIG_TMP"; then
+        mv -f "$MERGED_CONFIG_TMP" "$CONFIG_FILE"
+        echo "✅ Config diperbarui, brand/kontak/welcome lama dipertahankan (RESET_PROTECT_CONFIG=1 untuk reset total)."
+    else
+        rm -f "$MERGED_CONFIG_TMP"
+        cp "$DEFAULT_CONFIG_TMP" "$CONFIG_FILE"
+        echo "⚠️ Config lama tidak terbaca, config default ditulis."
+    fi
 else
     if [ -f "$CONFIG_FILE" ]; then
         cp "$CONFIG_FILE" "${CONFIG_FILE}.bak_${TIMESTAMP}" 2>/dev/null || true
         echo "📦 Backup config lama: ${CONFIG_FILE}.bak_${TIMESTAMP}"
-        echo "🧹 Config lama di-reset agar banner/settings versi lama tidak kebawa saat reinstall."
+        echo "🧹 Config di-reset karena RESET_PROTECT_CONFIG=1."
     fi
     cp "$DEFAULT_CONFIG_TMP" "$CONFIG_FILE"
     echo "✅ Config default versi terbaru ditulis: $CONFIG_FILE"
@@ -738,33 +768,114 @@ class ProtectManagerController extends Controller
      */
     private function getConfig()
     {
+        $defaults = [
+            'protections' => [],
+            'brand_name' => 'Jhonaley Store',
+            'brand_text' => 'Protect By Jhonaley',
+            'contact_telegram' => '@JhonaleyStoreId',
+            'contact_telegram_2' => '@jhonaleytesti3',
+            'brand_label' => 'Jhonaley Store',
+            'bot_link' => '@upgradeuser_bot',
+            'welcome_title' => 'Welcome To Server Jhonaley Store',
+            'welcome_message' => 'Butuh panel legal yang anti mokad? langsung aja ke <a href="https://t.me/upgradeuser_bot">@upgradeuser_bot</a>. Jangan Lupa join Channel <a href="https://t.me/jhonaleytesti3">@jhonaleytesti3</a>.',
+            'panel_title' => 'Jhonaley Store',
+            'deny_msg_admin' => '',
+            'deny_msg_server' => '',
+            'deny_msg_file' => '',
+            'deny_msg_modify' => '',
+        ];
+
         if (!File::exists($this->configPath)) {
-            return [
-                'protections' => [],
-                'brand_name' => 'Jhonaley Store',
-                'brand_text' => 'Protect By Jhonaley',
-                'contact_telegram' => '@JhonaleyStoreId',
-                'contact_telegram_2' => '@jhonaleytesti3',
-                'brand_label' => 'Jhonaley Store',
-                'bot_link' => '@upgradeuser_bot',
-                'welcome_title' => 'Welcome To Server Jhonaley Store',
-                'welcome_message' => 'Butuh panel legal yang anti mokad? langsung aja ke <a href=\"https://t.me/upgradeuser_bot\">@upgradeuser_bot</a>. Jangan Lupa join Channel <a href=\"https://t.me/jhonaleytesti3\">@jhonaleytesti3</a>.',
-                'panel_title' => 'Jhonaley Store',
-                'deny_msg_admin' => '',
-                'deny_msg_server' => '',
-                'deny_msg_file' => '',
-                'deny_msg_modify' => '',
-            ];
+            return $defaults;
         }
-        return json_decode(File::get($this->configPath), true);
+
+        $decoded = json_decode(File::get($this->configPath), true);
+        if (!is_array($decoded)) {
+            return $defaults;
+        }
+
+        $config = array_merge($defaults, $decoded);
+        foreach ($defaults as $field => $default) {
+            if ($field === 'protections') continue;
+            if (!is_string($config[$field] ?? null)) {
+                $config[$field] = is_scalar($config[$field] ?? null) ? (string) $config[$field] : $default;
+            }
+        }
+
+        if (!is_array($config['protections'] ?? null)) {
+            $config['protections'] = [];
+        }
+        foreach ($config['protections'] as $key => $prot) {
+            if (!is_array($prot)) {
+                unset($config['protections'][$key]);
+                continue;
+            }
+            foreach (['name', 'description', 'marker', 'target_file'] as $field) {
+                if (!is_string($prot[$field] ?? null)) {
+                    $prot[$field] = is_scalar($prot[$field] ?? null) ? (string) $prot[$field] : '';
+                }
+            }
+            $prot['extra_files'] = array_values(array_filter(is_array($prot['extra_files'] ?? null) ? $prot['extra_files'] : [], 'is_string'));
+            $prot['enabled'] = !empty($prot['enabled']);
+            $config['protections'][$key] = $prot;
+        }
+
+        return $config;
     }
 
     /**
-     * Simpan konfigurasi
+     * Simpan konfigurasi secara atomik (temp + rename) di bawah lock,
+     * agar request bersamaan tidak saling menimpa file setengah jadi.
      */
-    private function saveConfig($config)
+    private function saveConfig(array $config): bool
     {
-        File::put($this->configPath, json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $json = json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ($json === false) {
+            throw new \RuntimeException('Gagal meng-encode konfigurasi: ' . json_last_error_msg());
+        }
+
+        $this->ensureDirectory(dirname($this->configPath));
+        $lock = @fopen($this->configPath . '.lock', 'c');
+        if ($lock !== false) {
+            flock($lock, LOCK_EX);
+        }
+
+        try {
+            $tmp = tempnam(dirname($this->configPath), '.protect-config.');
+            if ($tmp === false || @file_put_contents($tmp, $json . "\n") === false) {
+                if ($tmp !== false) @unlink($tmp);
+                throw new \RuntimeException('Gagal menulis konfigurasi sementara.');
+            }
+            @chmod($tmp, 0664);
+            if (!@rename($tmp, $this->configPath)) {
+                @unlink($tmp);
+                throw new \RuntimeException('Gagal menyimpan konfigurasi.');
+            }
+        } finally {
+            if ($lock !== false) {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Validasi + dedupe daftar proteksi terpilih dari request bulk.
+     * Mengembalikan null bila input bukan array.
+     */
+    private function normalizeSelected($selected, array $config): ?array
+    {
+        if (!is_array($selected)) {
+            return null;
+        }
+        $out = [];
+        foreach ($selected as $key) {
+            if (!is_string($key) || !isset($config['protections'][$key])) continue;
+            if (!in_array($key, $out, true)) $out[] = $key;
+        }
+        return $out;
     }
 
     /**
@@ -1198,6 +1309,11 @@ PHPJOB;
             return false;
         };
 
+        $containsPattern = function (string $relativePath, string $pattern): bool {
+            $fullPath = $this->panelDir . '/' . ltrim($relativePath, '/');
+            return File::exists($fullPath) && preg_match($pattern, File::get($fullPath)) === 1;
+        };
+
         switch ($protectionKey) {
             case 'protect1':
                 return $containsAny('app/Services/Servers/ServerDeletionService.php', [
@@ -1216,11 +1332,13 @@ PHPJOB;
 
             case 'protect3':
                 return $containsAny('app/Http/Controllers/Admin/LocationController.php', [
+                    'PROTEKSI_JHONALEY_LOCATION_GUARD',
                     'Jhonaley Protect - Akses ditolak',
                 ]);
 
             case 'protect4':
                 return $containsAny('app/Http/Controllers/Admin/Nodes/NodeController.php', [
+                    'PROTEKSI_JHONALEY_NODES_GUARD',
                     'membuka menu Nodes',
                     '©Protect By Jhonaley V2.3',
                 ]);
@@ -1242,6 +1360,7 @@ PHPJOB;
 
             case 'protect6':
                 return $containsAny('app/Http/Controllers/Admin/Settings/IndexController.php', [
+                    'PROTEKSI_JHONALEY_SETTINGS_GUARD',
                     'Jhonaley Protect - Akses ditolak',
                     'Protect By Jhonaley',
                     'Akses ditolak',
@@ -1250,18 +1369,21 @@ PHPJOB;
 
             case 'protect7':
                 return $containsAny('app/Http/Controllers/Api/Client/Servers/FileController.php', [
+                    'PROTEKSI_JHONALEY_SERVER_FILE_GUARD',
                     'private function checkServerAccess',
                     'Anda tidak memiliki akses ke server ini.',
                 ]);
 
             case 'protect8':
                 return $containsAny('app/Http/Controllers/Api/Client/Servers/ServerController.php', [
+                    'PROTEKSI_JHONALEY_SERVER_CTRL_GUARD',
                     'Hanya Bisa Melihat Server Milik Sendiri.',
                     '𝗛𝗮𝗻𝘆𝗮 𝗕𝗶𝘀𝗮 𝗠𝗲𝗹𝗶𝗵𝗮𝘁 𝗦𝗲𝗿𝘃𝗲𝗿 𝗠𝗶𝗹𝗶𝗸 𝗦𝗲𝗻𝗱𝗶𝗿𝗶.',
                 ]);
 
             case 'protect9':
                 return $containsAny('app/Services/Servers/DetailsModificationService.php', [
+                    'PROTEKSI_JHONALEY_MODIFY_SERVER_GUARD',
                     'hanya admin utama yang bisa mengubah detail server',
                     'Protect By Jhonaley',
                     'Akses ditolak',
@@ -1270,6 +1392,7 @@ PHPJOB;
 
             case 'protect10':
                 return $containsAny('resources/views/admin/servers/index.blade.php', [
+                    'PROTEKSI_JHONALEY_SERVERS_V1',
                     'Security Protection Active',
                     'Protected by:',
                 ]) || $containsAny('resources/views/admin/servers/view/index.blade.php', [
@@ -1279,6 +1402,7 @@ PHPJOB;
 
             case 'protect11':
                 return $containsAny('resources/views/admin/servers/index.blade.php', [
+                    'PROTEKSI_JHONALEY_SERVERS_V2',
                     'Protected by: ',
                     '@danangvalentpl',
                 ]) || $containsAny('resources/views/admin/servers/view/index.blade.php', [
@@ -1305,7 +1429,7 @@ PHPJOB;
             case 'protect12e':
                 return $containsAny('resources/views/layouts/admin.blade.php', ['PROTEKSI_LOCATIONS_SIDEBAR'])
                     || $containsAny('resources/views/partials/admin/sidebar.blade.php', ['PROTEKSI_LOCATIONS_SIDEBAR'])
-                    || $containsAny('app/Http/Controllers/Admin/LocationController.php', ['PROTEKSI_JHONALEY']);
+                    || $containsPattern('app/Http/Controllers/Admin/LocationController.php', '/PROTEKSI_JHONALEY_LOCATION(?!_GUARD)/');
 
             case 'protect13a':
                 return $containsAny('resources/views/layouts/admin.blade.php', ['PROTEKSI_JHONALEY_APPAPI_MENU'])
@@ -1318,10 +1442,10 @@ PHPJOB;
                 return $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_API_ROOTADMIN']);
 
             case 'protect14':
-                return $containsAny('app/Http/Controllers/Admin/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
-                    || $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
-                    || $containsAny('app/Services/Users/UserDeletionService.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1'])
-                    || $containsAny('app/Models/User.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD_V2_PANELJS_API', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD']);
+                return $containsAny('app/Http/Controllers/Admin/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V6', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
+                    || $containsAny('app/Http/Controllers/Api/Application/Users/UserController.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V6', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN_V2_PANELJS_API', 'PROTEKSI_JHONALEY_BLOCK_CREATE_ADMIN'])
+                    || $containsAny('app/Services/Users/UserDeletionService.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V6', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1'])
+                    || $containsAny('app/Models/User.php', ['PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V6', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V1', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD_V2_PANELJS_API', 'PROTEKSI_JHONALEY_USER_MODEL_ADMIN_GUARD']);
         }
 
         $targetFile = $this->panelDir . '/' . $protection['target_file'];
@@ -1459,14 +1583,18 @@ PHPJOB;
     public function bulkUninstall(Request $request)
     {
         $this->authorizeAccess();
-        $selected = $request->input('selected_protections', []);
         $config = $this->getConfig();
+        $selected = $this->normalizeSelected($request->input('selected_protections', []), $config);
 
+        if ($selected === null) {
+            return redirect()->route('admin.protect-manager')->with('error', '❌ Pilihan proteksi tidak valid.');
+        }
         if (empty($selected)) {
             return redirect()->route('admin.protect-manager')->with('error', '❌ Tidak ada proteksi yang dipilih untuk di-uninstall.');
         }
 
         $results = [];
+        $failed = false;
         // Lepas dengan urutan terbalik dari instalasi. Beberapa fitur berbagi
         // file yang sama; urutan terbalik mencegah backup fitur terakhir
         // menghidupkan kembali fitur yang sudah dilepas lebih dulu.
@@ -1476,6 +1604,7 @@ PHPJOB;
 
             $res = $this->restoreProtection($key, $config);
             if (!empty($res['errors'])) {
+                $failed = true;
                 $results[] = "❌ {$res['name']}: " . implode(', ', $res['errors']);
             } elseif ($res['restored'] > 0) {
                 $results[] = "✅ {$res['name']}: {$res['restored']} file di-restore";
@@ -1493,7 +1622,7 @@ PHPJOB;
             return redirect()->route('admin.protect-manager')->with('error', '❌ Tidak ada proteksi terinstall yang dipilih.');
         }
 
-        return redirect()->route('admin.protect-manager')->with('success', "🗑️ Bulk Uninstall selesai:\n" . implode("\n", $results));
+        return redirect()->route('admin.protect-manager')->with($failed ? 'error' : 'success', "🗑️ Bulk Uninstall selesai:\n" . implode("\n", $results));
     }
 
     /**
@@ -1504,8 +1633,14 @@ PHPJOB;
         $extra = [
             'protect1'   => ['PROTEKSI_JHONALEY_SERVER_DELETE'],
             'protect2'   => ['PROTEKSI_JHONALEY_USER'],
-            'protect3'   => ['PROTEKSI_JHONALEY_LOCATION'],
-            'protect4'   => ['PROTEKSI_JHONALEY_NODE'],
+            'protect3'   => ['PROTEKSI_JHONALEY_LOCATION_GUARD'],
+            'protect4'   => ['PROTEKSI_JHONALEY_NODES_GUARD'],
+            'protect6'   => ['PROTEKSI_JHONALEY_SETTINGS_GUARD'],
+            'protect7'   => ['PROTEKSI_JHONALEY_SERVER_FILE_GUARD'],
+            'protect8'   => ['PROTEKSI_JHONALEY_SERVER_CTRL_GUARD'],
+            'protect9'   => ['PROTEKSI_JHONALEY_MODIFY_SERVER_GUARD'],
+            'protect10'  => ['PROTEKSI_JHONALEY_SERVERS_V1'],
+            'protect11'  => ['PROTEKSI_JHONALEY_SERVERS_V2'],
             'protect12a' => ['PROTEKSI_NODES_SIDEBAR', 'PROTEKSI_JHONALEY_NODES_ACCESS'],
             'protect12b' => ['PROTEKSI_JHONALEY_ACCOUNT'],
             'protect12c' => ['PROTEKSI_JHONALEY_APPUSER', 'PROTEKSI_JHONALEY_MIDDLEWARE', 'PROTEKSI_JHONALEY_FORMREQ', 'ProtectAdminUser'],
@@ -1515,10 +1650,10 @@ PHPJOB;
             'protect13b' => ['PROTEKSI_JHONALEY_APPAPI_BLOCK'],
             'protect13c' => ['PROTEKSI_JHONALEY_API_ROOTADMIN'],
             'protect5a'  => ['PROTEKSI_NESTS_SIDEBAR'],
-            'protect5b'  => ['BRANDING_JHONALEY'],
-            'protect5c'  => ['WELCOME_JHONALEY'],
+            'protect5b'  => ['BRANDING_JHONALEY_START', 'BRANDING_JHONALEY_END', 'BRANDING_JHONALEY'],
+            'protect5c'  => ['WELCOME_JHONALEY_START', 'WELCOME_JHONALEY_END', 'WELCOME_JHONALEY'],
             'protect14'  => [
-                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5',
+                'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V6', 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V5',
                 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V4',
                 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V3',
                 'PROTEKSI_JHONALEY_USER_ADMIN_PANEL_GUARD_V2',
@@ -1557,7 +1692,35 @@ PHPJOB;
             $markers[] = 'PROTEKSI_JHONALEY';
         }
         if ($key === 'protect12e' && $relPath === 'app/Http/Controllers/Admin/LocationController.php') {
-            $markers[] = 'PROTEKSI_JHONALEY';
+            $full = $this->panelDir . '/' . $relPath;
+            $content = File::exists($full) ? File::get($full) : '';
+            if (strpos($content, 'PROTEKSI_JHONALEY_LOCATION_GUARD') === false) {
+                $markers[] = 'PROTEKSI_JHONALEY';
+            } else {
+                $markers = array_values(array_diff($markers, ['PROTEKSI_JHONALEY_LOCATION']));
+            }
+        }
+
+        // Instalasi lama (sebelum marker unik) hanya punya marker generik.
+        // Pakai marker generik hanya di file milik fitur itu sendiri, dan
+        // hanya bila marker unik baru tidak ada, agar fitur lain yang
+        // berbagi file tidak ikut ter-strip pada instalasi baru.
+        $ownedTarget = [
+            'protect3' => 'app/Http/Controllers/Admin/LocationController.php',
+            'protect4' => 'app/Http/Controllers/Admin/Nodes/NodeController.php',
+            'protect6' => 'app/Http/Controllers/Admin/Settings/IndexController.php',
+            'protect7' => 'app/Http/Controllers/Api/Client/Servers/FileController.php',
+            'protect8' => 'app/Http/Controllers/Api/Client/Servers/ServerController.php',
+            'protect9' => 'app/Services/Servers/DetailsModificationService.php',
+        ];
+        if (($ownedTarget[$key] ?? null) === $relPath) {
+            $full = $this->panelDir . '/' . $relPath;
+            $content = File::exists($full) ? File::get($full) : '';
+            $hasUnique = false;
+            foreach ($defaultMarkers as $m) {
+                if ($m !== '' && strpos($content, $m) !== false) { $hasUnique = true; break; }
+            }
+            if (!$hasUnique) $markers[] = 'PROTEKSI_JHONALEY';
         }
 
         return array_values(array_unique(array_filter($markers)));
@@ -1632,6 +1795,57 @@ PHPJOB;
 
             $changed = true;
             $next = $i + 1;
+
+            // Blok bertanda *_START .. *_END (branding/welcome/banner):
+            // buang seluruh blok, bukan hanya baris markernya.
+            if (preg_match('/([A-Z][A-Z0-9_]*)_START\b/', $line, $bm)) {
+                $endMarker = $bm[1] . '_END';
+                $endAt = null;
+                for ($j = $i + 1; $j < $total; $j++) {
+                    if (strpos($lines[$j], $endMarker) !== false) { $endAt = $j; break; }
+                }
+                if ($endAt !== null) { $i = $endAt; continue; }
+                continue;
+            }
+            if (preg_match('/([A-Z][A-Z0-9_]*)_END\b/', $line)) {
+                continue;
+            }
+
+            // Marker di dalam pembungkus sidebar @if ... <li>menu</li> @endif:
+            // @if sudah terlanjur masuk $out. Lepas @if/@endif-nya saja,
+            // isi menu dipertahankan agar menu tampil lagi. Hanya untuk
+            // isi menu (<li) tanpa abort/throw, bukan guard controller.
+            $prevIdx = null;
+            for ($k = count($out) - 1; $k >= 0; $k--) {
+                if (trim($out[$k]) !== '') { $prevIdx = $k; break; }
+            }
+            if ($prevIdx !== null && preg_match('/^\s*@if\b/', $out[$prevIdx])) {
+                $depth = 1;
+                $inner = [];
+                $endAt = null;
+                for ($j = $i + 1; $j < $total; $j++) {
+                    if (preg_match('/^\s*@if\b/', $lines[$j])) $depth++;
+                    if (preg_match('/^\s*@endif\b/', $lines[$j])) {
+                        $depth--;
+                        if ($depth === 0) { $endAt = $j; break; }
+                    }
+                    $inner[] = $lines[$j];
+                }
+                $innerText = implode("\n", $inner);
+                if ($endAt !== null && strpos($innerText, '<li') !== false
+                    && strpos($innerText, 'abort(') === false && strpos($innerText, 'throw ') === false) {
+                    array_splice($out, $prevIdx, 1);
+                    foreach ($inner as $innerLine) {
+                        $innerHit = false;
+                        foreach ($markers as $m) {
+                            if ($m !== '' && strpos($innerLine, $m) !== false) { $innerHit = true; break; }
+                        }
+                        if (!$innerHit) $out[] = $innerLine;
+                    }
+                    $i = $endAt;
+                    continue;
+                }
+            }
 
             // Protect14 menulis marker method lalu marker guard. Lewati semua
             // komentar marker berurutan sebelum membaca awal blok sebenarnya.
@@ -1775,6 +1989,8 @@ PHPJOB;
                 'app/Http/Controllers/Api/Application/Servers/ServerController.php',
             ],
             'protect2' => ['resources/views/admin/users/index.blade.php'],
+            'protect10' => ['resources/views/admin/servers/view/index.blade.php'],
+            'protect11' => ['resources/views/admin/servers/view/index.blade.php'],
             'protect5a' => [
                 'app/Http/Controllers/Admin/Nests/EggController.php',
                 'resources/views/partials/admin/sidebar.blade.php',
@@ -1899,34 +2115,29 @@ PHPJOB;
         $config = $this->getConfig();
 
         // Konfigurasi bebas diubah; fitur branding/banner yang aktif akan otomatis di-apply ulang di bawah.
-
-        $config['brand_name'] = $request->input('brand_name', $config['brand_name']);
-        $config['brand_text'] = $request->input('brand_text', $config['brand_text']);
-        $config['contact_telegram'] = $request->input('contact_telegram', $config['contact_telegram']);
-        $config['contact_telegram_2'] = $request->input('contact_telegram_2', $config['contact_telegram_2'] ?? '@jhonaleytesti3');
-        $config['brand_label'] = $request->input('brand_label', $config['brand_label'] ?? ($config['brand_name'] ?? 'Jhonaley Store'));
-        $config['bot_link'] = $request->input('bot_link', $config['bot_link']);
-        $config['welcome_title'] = $request->input('welcome_title', $config['welcome_title'] ?? '');
-        $config['welcome_message'] = $request->input('welcome_message', $config['welcome_message'] ?? '');
-        $config['panel_title'] = $request->input('panel_title', $config['panel_title'] ?? '');
-        $config['deny_msg_admin'] = $request->input('deny_msg_admin', $config['deny_msg_admin'] ?? '');
-        $config['deny_msg_server'] = $request->input('deny_msg_server', $config['deny_msg_server'] ?? '');
-        $config['deny_msg_file'] = $request->input('deny_msg_file', $config['deny_msg_file'] ?? '');
-        $config['deny_msg_modify'] = $request->input('deny_msg_modify', $config['deny_msg_modify'] ?? '');
-
-        // Update nama dan deskripsi proteksi jika dikirim
-        if ($request->has('protection_names')) {
-            foreach ($request->input('protection_names') as $key => $name) {
-                if (isset($config['protections'][$key])) {
-                    $config['protections'][$key]['name'] = $name;
-                }
+        $stringFields = ['brand_name', 'brand_text', 'contact_telegram', 'contact_telegram_2', 'brand_label', 'bot_link', 'welcome_title', 'welcome_message', 'panel_title', 'deny_msg_admin', 'deny_msg_server', 'deny_msg_file', 'deny_msg_modify'];
+        foreach ($stringFields as $field) {
+            if (!$request->has($field)) continue;
+            $value = $request->input($field);
+            if ($value === null) $value = '';
+            if (!is_string($value)) {
+                return redirect()->route('admin.protect-manager')->with('error', '❌ Nilai konfigurasi tidak valid: ' . $field);
             }
+            $config[$field] = $value;
         }
-        if ($request->has('protection_descriptions')) {
-            foreach ($request->input('protection_descriptions') as $key => $desc) {
-                if (isset($config['protections'][$key])) {
-                    $config['protections'][$key]['description'] = $desc;
+
+        foreach (['protection_names' => 'name', 'protection_descriptions' => 'description'] as $input => $field) {
+            if (!$request->has($input)) continue;
+            $values = $request->input($input);
+            if (!is_array($values)) {
+                return redirect()->route('admin.protect-manager')->with('error', '❌ Nilai konfigurasi tidak valid: ' . $input);
+            }
+            foreach ($values as $key => $value) {
+                if (!isset($config['protections'][$key])) continue;
+                if (!is_string($value)) {
+                    return redirect()->route('admin.protect-manager')->with('error', '❌ Nilai konfigurasi tidak valid: ' . $input . '.' . $key);
                 }
+                $config['protections'][$key][$field] = $value;
             }
         }
 
@@ -1984,11 +2195,24 @@ PHPJOB;
     public function bulkInstall(Request $request)
     {
         $this->authorizeAccess();
-        $selected = $request->input('selected_protections', []);
         $config = $this->getConfig();
+        $selected = $this->normalizeSelected($request->input('selected_protections', []), $config);
 
+        if ($selected === null) {
+            return redirect()->route('admin.protect-manager')->with('error', '❌ Pilihan proteksi tidak valid.');
+        }
         if (empty($selected)) {
             return redirect()->route('admin.protect-manager')->with('error', '❌ Tidak ada proteksi yang dipilih.');
+        }
+
+        // protect10 & protect11 adalah dua versi fitur yang sama di file
+        // yang sama; jangan pasang keduanya. Yang dipilih terakhir menang.
+        $conflictNote = null;
+        if (in_array('protect10', $selected, true) && in_array('protect11', $selected, true)) {
+            $keep = array_search('protect10', $selected, true) > array_search('protect11', $selected, true) ? 'protect10' : 'protect11';
+            $drop = $keep === 'protect10' ? 'protect11' : 'protect10';
+            $selected = array_values(array_diff($selected, [$drop]));
+            $conflictNote = '⚠️ ' . ($config['protections'][$drop]['name'] ?? $drop) . ' dilewati: tidak bisa bersamaan dengan ' . ($config['protections'][$keep]['name'] ?? $keep) . '.';
         }
 
         $validSelected = [];
@@ -2016,6 +2240,7 @@ PHPJOB;
         // Jalankan sinkron satu per satu (seperti single install) agar tidak silent-fail
         $results = [];
         $allOutput = [];
+        $failed = false;
 
         foreach ($validSelected as $key) {
             $scriptFile = $this->scriptsDir . '/installprotect.sh';
@@ -2032,6 +2257,7 @@ PHPJOB;
                     $this->writeInstallStamp($key);
                     $results[] = '✅ ' . ($config['protections'][$key]['name'] ?? $key) . ': Berhasil';
                 } else {
+                    $failed = true;
                     $config['protections'][$key]['enabled'] = false;
                     $results[] = '❌ ' . ($config['protections'][$key]['name'] ?? $key) . ': Gagal';
                 }
@@ -2041,6 +2267,7 @@ PHPJOB;
                     $allOutput[] = '[' . $key . '] ' . $outputText;
                 }
             } catch (\Exception $e) {
+                $failed = true;
                 $results[] = '❌ ' . ($config['protections'][$key]['name'] ?? $key) . ': ' . $e->getMessage();
             }
         }
@@ -2049,11 +2276,12 @@ PHPJOB;
         $this->ensureProtectManagerSidebar();
         $this->queueLaravelCacheClear();
 
+        if ($conflictNote !== null) $warnings[] = $conflictNote;
         $allResults = array_merge($results, $warnings);
         $combinedOutput = $this->normalizeOutput($allOutput, 80, 8000);
 
         $redirect = redirect()->route('admin.protect-manager')
-            ->with('success', implode("\n", $allResults));
+            ->with($failed ? 'error' : 'success', implode("\n", $allResults));
 
         if ($combinedOutput !== '') {
             $redirect = $redirect->with('output', $combinedOutput);
@@ -2370,13 +2598,13 @@ cat > "$VIEW_PATH" << 'VIEWEOF'
                 <form action="{{ route('admin.protect-manager.install') }}" method="POST" style="display:inline;" onclick="event.stopPropagation()">
                     @csrf
                     <input type="hidden" name="protection_key" value="{{ $key }}">
-                    <button type="submit" class="pm-btn-sm install" onclick="return confirm('Install {{ $prot['name'] }}?')">Install</button>
+                    <button type="submit" class="pm-btn-sm install" onclick="return confirm({{ \Illuminate\Support\Js::from('Install ' . $prot['name'] . '?') }})">Install</button>
                 </form>
                 @else
                 <form action="{{ route('admin.protect-manager.uninstall') }}" method="POST" style="display:inline;" onclick="event.stopPropagation()">
                     @csrf
                     <input type="hidden" name="protection_key" value="{{ $key }}">
-                    <button type="submit" class="pm-btn-sm uninstall" onclick="return confirm('Uninstall {{ $prot['name'] }}? Ini akan restore dari backup.')">Uninstall</button>
+                    <button type="submit" class="pm-btn-sm uninstall" onclick="return confirm({{ \Illuminate\Support\Js::from('Uninstall ' . $prot['name'] . '? Ini akan restore dari backup.') }})">Uninstall</button>
                 </form>
                 @endif
             </div>
@@ -2594,16 +2822,6 @@ document.addEventListener('click', function (e) {
         return;
     }
 
-    var card = e.target.closest('#pmGrid .pm-card');
-    if (!card) return;
-    if (e.target.closest('button') || e.target.closest('form') || e.target.closest('a')) return;
-
-    var cb = card.querySelector('input[type="checkbox"]');
-    if (!cb) return;
-    if (e.target !== cb) {
-        cb.checked = !cb.checked;
-    }
-    refreshSelectionUI();
 });
 
 document.addEventListener('change', function (e) {
@@ -2612,15 +2830,31 @@ document.addEventListener('change', function (e) {
     }
 });
 
+function cardClicked(event, card) {
+    if (event.target.closest('button') || event.target.closest('form') || event.target.closest('a')) return;
+    var cb = card.querySelector('input[type="checkbox"]');
+    if (!cb) return;
+    if (event.target !== cb) {
+        cb.checked = !cb.checked;
+    }
+    refreshSelectionUI();
+}
+
 function filterCards(query) {
     var q = (query || '').toLowerCase().trim();
     var visible = 0;
     document.querySelectorAll('#pmGrid .pm-card').forEach(card => {
         var match = q === '' || (card.getAttribute('data-name') || '').indexOf(q) !== -1;
         card.style.display = match ? '' : 'none';
-        if (match) visible++;
+        if (match) {
+            visible++;
+        } else {
+            var cb = card.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = false;
+        }
     });
     document.getElementById('pmEmpty').style.display = visible === 0 ? 'block' : 'none';
+    refreshSelectionUI();
 }
 
 refreshSelectionUI();
