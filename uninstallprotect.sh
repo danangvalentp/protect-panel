@@ -121,9 +121,14 @@ import os
 import re
 import sys
 
-stock_path, current_path = sys.argv[1], sys.argv[2]
-with open(stock_path, encoding="utf-8", errors="surrogateescape") as fh:
-    stock = fh.readlines()
+mode = sys.argv[1]
+if mode == "strip":
+    stock_path, current_path = None, sys.argv[2]
+else:
+    stock_path, current_path = sys.argv[1], sys.argv[2]
+if stock_path:
+    with open(stock_path, encoding="utf-8", errors="surrogateescape") as fh:
+        stock = fh.readlines()
 with open(current_path, encoding="utf-8", errors="surrogateescape") as fh:
     current = fh.readlines()
 pattern = re.compile(
@@ -135,7 +140,6 @@ pattern = re.compile(
     re.IGNORECASE,
 )
 theme_pattern = re.compile(r"blueprint|abyss|lumen|techtyl|darkenate|neverpanel|extensions/", re.IGNORECASE)
-guard_body = re.compile(r"abort\s*\(|DisplayException|^\s*@endif\s*$|^\s*}\s*$", re.IGNORECASE)
 def protect_block(lines):
     if len(lines) == 1 and re.match(r"^\s*(@endif|})\s*$", lines[0]):
         return True
@@ -146,54 +150,119 @@ def clean_line(line):
     line = re.sub(r",\s*'Protect\w+'", "", line)
     line = re.sub(r"'Protect\w+'\s*,\s*", "", line)
     return line
+def statement_end(lines, i):
+    depth = 0
+    started = False
+    for j in range(i, len(lines)):
+        text = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", "''", lines[j])
+        for ch in text:
+            if ch in "([{":
+                depth += 1
+                started = True
+            elif ch in ")]}":
+                depth -= 1
+        if started and depth <= 0 and ";" in text:
+            return j + 1
+        if not started and ";" in text:
+            return j + 1
+    return len(lines)
+def remove_protect_units(lines):
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if re.match(r"\s*/\*", line):
+            j = i
+            while j < len(lines) and "*/" not in lines[j]:
+                j += 1
+            j = min(j + 1, len(lines))
+            if any(pattern.search(x) for x in lines[i:j]):
+                i = j
+                continue
+            out.extend(lines[i:j])
+            i = j
+            continue
+        if re.search(r"\bRoute::", line):
+            j = statement_end(lines, i)
+            if any(pattern.search(x) for x in lines[i:j]):
+                i = j
+                continue
+            out.extend(lines[i:j])
+            i = j
+            continue
+        if re.match(r"\s*if\s*\(", line) and pattern.search(line):
+            j = statement_end(lines, i)
+            i = j
+            continue
+        if pattern.search(line):
+            if theme_pattern.search(line):
+                cleaned = clean_line(line)
+                if cleaned.strip() and not pattern.search(cleaned):
+                    out.append(cleaned)
+            i += 1
+            continue
+        out.append(line)
+        i += 1
+    return out
 def kept_lines(lines):
     if not protect_block(lines):
         return list(lines)
-    if not any(theme_pattern.search(line) for line in lines):
+    kept = remove_protect_units(lines)
+    if not any(theme_pattern.search(line) for line in kept):
         return []
-    kept = []
-    for line in lines:
-        if pattern.search(line) and theme_pattern.search(line):
-            cleaned = clean_line(line)
-            if cleaned.strip() and not pattern.search(cleaned):
-                kept.append(cleaned)
-        elif pattern.search(line):
-            continue
-        elif guard_body.search(line):
-            continue
-        else:
-            kept.append(line)
+    if all(not line.strip() or re.match(r"^\s*(@endif|}|}\);|-->)\s*$", line) for line in kept):
+        return []
     return kept
-out = []
-matcher = difflib.SequenceMatcher(a=stock, b=current, autojunk=False)
-for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-    if tag == "equal":
-        out.extend(stock[i1:i2])
-    elif tag == "delete":
-        out.extend(stock[i1:i2])
-    elif tag == "insert":
-        out.extend(kept_lines(current[j1:j2]))
-    elif tag == "replace":
-        kept = kept_lines(current[j1:j2])
-        stock_block = stock[i1:i2]
-        if kept and len(kept) == len(stock_block) and all(
-            ("=" in a and "=" in b and a.split("=", 1)[0].strip() == b.split("=", 1)[0].strip())
-            for a, b in zip(stock_block, kept)
-        ):
-            out.extend(kept)
-        else:
-            out.extend(stock_block)
-            out.extend(kept)
+if mode == "strip":
+    out = remove_protect_units(current)
+    out = [line for line in out if not pattern.search(line) or theme_pattern.search(line) and not pattern.search(clean_line(line))]
+    out = [clean_line(line) if pattern.search(line) else line for line in out]
+else:
+    out = []
+    matcher = difflib.SequenceMatcher(a=stock, b=current, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            out.extend(stock[i1:i2])
+        elif tag == "delete":
+            out.extend(stock[i1:i2])
+        elif tag == "insert":
+            out.extend(kept_lines(current[j1:j2]))
+        elif tag == "replace":
+            kept = kept_lines(current[j1:j2])
+            stock_block = stock[i1:i2]
+            if kept and len(kept) == len(stock_block) and all(
+                ("=" in a and "=" in b and a.split("=", 1)[0].strip() == b.split("=", 1)[0].strip())
+                for a, b in zip(stock_block, kept)
+            ):
+                out.extend(kept)
+            elif kept and all(line in stock_block for line in kept):
+                out.extend(stock_block)
+            else:
+                out.extend(stock_block)
+                out.extend(kept)
 tmp_path = current_path + ".jhonaley-unprotect-tmp"
 with open(tmp_path, "w", encoding="utf-8", errors="surrogateescape") as fh:
     fh.writelines(out)
 os.replace(tmp_path, current_path)
 PYEOF
 "$PYTHON_BIN" -m py_compile "$TMPD/merge.py" || { echo "MERGE_SCRIPT_RUSAK"; exit 5; }
+php_syntax_ok() {
+  case "$1" in
+    *.blade.php) return 0 ;;
+    *.php) "$PHP_BIN" -l "$1" >/dev/null 2>&1 ;;
+    *) return 0 ;;
+  esac
+}
 merge_file() {
   local f="$1"
   if [ ! -f "$TMPD/stock/$f" ]; then
     if [ -f "$PANEL/$f" ] && grep -qE "$MARKER_RE" "$PANEL/$f"; then
+      cp -f "$PANEL/$f" "$TMPD/orig-file" || return 1
+      "$PYTHON_BIN" "$TMPD/merge.py" strip "$PANEL/$f" || { cp -f "$TMPD/orig-file" "$PANEL/$f"; return 1; }
+      if php_syntax_ok "$PANEL/$f" && ! grep -qE "$MARKER_RE" "$PANEL/$f"; then
+        return 0
+      fi
+      cp -f "$TMPD/orig-file" "$PANEL/$f"
       echo "FILE_BERSIH_TIDAK_ADA_DI_PANEL_RESMI: $f"
       return 1
     fi
@@ -204,7 +273,18 @@ merge_file() {
     cp -f "$TMPD/stock/$f" "$PANEL/$f" || return 1
     return 0
   fi
-  "$PYTHON_BIN" "$TMPD/merge.py" "$TMPD/stock/$f" "$PANEL/$f" || return 1
+  cp -f "$PANEL/$f" "$TMPD/orig-file" || return 1
+  if "$PYTHON_BIN" "$TMPD/merge.py" "$TMPD/stock/$f" "$PANEL/$f" && php_syntax_ok "$PANEL/$f"; then
+    return 0
+  fi
+  echo "MERGE_SYNTAX_GAGAL $f, coba strip blok Protect langsung"
+  cp -f "$TMPD/orig-file" "$PANEL/$f" || return 1
+  if "$PYTHON_BIN" "$TMPD/merge.py" strip "$PANEL/$f" && php_syntax_ok "$PANEL/$f" && ! grep -qE "$MARKER_RE" "$PANEL/$f"; then
+    return 0
+  fi
+  echo "STRIP_SYNTAX_GAGAL $f, pakai file panel resmi versi sama"
+  cp -f "$TMPD/stock/$f" "$PANEL/$f" || return 1
+  php_syntax_ok "$PANEL/$f" || { cp -f "$TMPD/orig-file" "$PANEL/$f"; return 1; }
   return 0
 }
 "$PHP_BIN" artisan down >/dev/null 2>&1 || true
