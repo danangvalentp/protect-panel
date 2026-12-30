@@ -1351,12 +1351,15 @@ PHPJOB;
                     || $containsAny('resources/views/layouts/app.blade.php', ['PROTEKSI_NESTS_SIDEBAR']);
 
             case 'protect5b':
-                return $containsAny('resources/views/layouts/admin.blade.php', ['BRANDING_JHONALEY'])
-                    || $containsAny('resources/views/layouts/app.blade.php', ['BRANDING_JHONALEY']);
+                return $containsAny('resources/views/layouts/admin.blade.php', ['BRANDING_JHONALEY', 'jhonaley-footer'])
+                    || $containsAny('resources/views/layouts/app.blade.php', ['BRANDING_JHONALEY', 'jhonaley-footer'])
+                    || $containsAny('resources/views/layouts/master.blade.php', ['BRANDING_JHONALEY', 'jhonaley-footer'])
+                    || $containsAny('resources/views/layouts/auth.blade.php', ['BRANDING_JHONALEY', 'jhonaley-footer'])
+                    || $containsAny('resources/views/templates/wrapper.blade.php', ['BRANDING_JHONALEY', 'jhonaley-footer']);
 
             case 'protect5c':
-                return $containsAny('resources/views/layouts/master.blade.php', ['WELCOME_JHONALEY'])
-                    || $containsAny('resources/views/templates/wrapper.blade.php', ['WELCOME_JHONALEY']);
+                return $containsAny('resources/views/layouts/master.blade.php', ['WELCOME_JHONALEY', 'jhonaley-welcome'])
+                    || $containsAny('resources/views/templates/wrapper.blade.php', ['WELCOME_JHONALEY', 'jhonaley-welcome']);
 
             case 'protect6':
                 return $containsAny('app/Http/Controllers/Admin/Settings/IndexController.php', [
@@ -1784,6 +1787,65 @@ PHPJOB;
         $changed = false;
         $total = count($lines);
 
+        $orphanClasses = [];
+        if (in_array('BRANDING_JHONALEY', $markers, true)) $orphanClasses[] = 'jhonaley-footer';
+        if (in_array('WELCOME_JHONALEY', $markers, true)) $orphanClasses[] = 'jhonaley-welcome';
+        if (!empty($orphanClasses)) {
+            $kept = [];
+            for ($i = 0; $i < $total; $i++) {
+                $line = $lines[$i];
+                $isOrphanDiv = false;
+                foreach ($orphanClasses as $cls) {
+                    if (strpos($line, '<div class="' . $cls . '">') !== false
+                        || strpos($line, "id=\"" . $cls . "-banner\"") !== false) {
+                        $isOrphanDiv = true;
+                        break;
+                    }
+                }
+                if ($isOrphanDiv) {
+                    $changed = true;
+                    $depth = 0;
+                    for ($j = $i; $j < $total; $j++) {
+                        $depth += substr_count($lines[$j], '<div') - substr_count($lines[$j], '</div>');
+                        if ($depth <= 0) { $i = $j; break; }
+                        if ($j === $total - 1) { $i = $j; }
+                    }
+                    continue;
+                }
+                if (in_array('WELCOME_JHONALEY', $markers, true) && preg_match('/^\s*<script>\s*$/', $line)) {
+                    $scriptEnd = null;
+                    $scriptHit = false;
+                    for ($j = $i + 1; $j < $total; $j++) {
+                        if (strpos($lines[$j], 'jhonaley-welcome-banner') !== false) $scriptHit = true;
+                        if (strpos($lines[$j], '</script>') !== false) { $scriptEnd = $j; break; }
+                    }
+                    if ($scriptHit && $scriptEnd !== null) {
+                        $changed = true;
+                        $i = $scriptEnd;
+                        continue;
+                    }
+                }
+                if (preg_match('/^\s*<style>\s*$/', $line)) {
+                    $styleEnd = null;
+                    $styleHit = false;
+                    for ($j = $i + 1; $j < $total; $j++) {
+                        foreach ($orphanClasses as $cls) {
+                            if (strpos($lines[$j], '.' . $cls) !== false) $styleHit = true;
+                        }
+                        if (strpos($lines[$j], '</style>') !== false) { $styleEnd = $j; break; }
+                    }
+                    if ($styleHit && $styleEnd !== null) {
+                        $changed = true;
+                        $i = $styleEnd;
+                        continue;
+                    }
+                }
+                $kept[] = $line;
+            }
+            $lines = $kept;
+            $total = count($lines);
+        }
+
         for ($i = 0; $i < $total; $i++) {
             $line = $lines[$i];
             $hit = false;
@@ -1805,6 +1867,13 @@ PHPJOB;
                     if (strpos($lines[$j], $endMarker) !== false) { $endAt = $j; break; }
                 }
                 if ($endAt !== null) { $i = $endAt; continue; }
+                for ($j = $i + 1; $j < $total; $j++) {
+                    if (strpos($lines[$j], '</body>') !== false || strpos($lines[$j], '</html>') !== false) {
+                        $i = $j - 1;
+                        break;
+                    }
+                    if ($j === $total - 1) { $i = $j; }
+                }
                 continue;
             }
             if (preg_match('/([A-Z][A-Z0-9_]*)_END\b/', $line)) {
@@ -1996,6 +2065,16 @@ PHPJOB;
                 'resources/views/partials/admin/sidebar.blade.php',
                 'resources/views/layouts/admin.blade.php',
                 'resources/views/layouts/app.blade.php',
+            ],
+            'protect5b' => [
+                'resources/views/layouts/app.blade.php',
+                'resources/views/layouts/master.blade.php',
+                'resources/views/layouts/auth.blade.php',
+                'resources/views/templates/wrapper.blade.php',
+            ],
+            'protect5c' => [
+                'resources/views/layouts/master.blade.php',
+                'resources/views/templates/wrapper.blade.php',
             ],
             'protect12a' => [
                 'app/Http/Controllers/Admin/Nodes/NodeViewController.php',
