@@ -1328,12 +1328,20 @@ PHPJOB;
                 return $containsAny('app/Http/Controllers/Admin/UserController.php', [
                     '✖️ Akses ditolak - protect by',
                     'Hanya admin ID 1 yang bisa akses halaman view user',
+                    'FITUR TAMBAHAN: Proteksi hapus user',
+                    'FITUR TAMBAHAN: Proteksi ubah data penting',
+                    'Jika bukan admin ID 1, tampilkan list kosong',
+                ]) || $containsAny('resources/views/admin/users/index.blade.php', [
+                    'PROTEKSI_JHONALEY_USER_BANNER',
                 ]);
 
             case 'protect3':
                 return $containsAny('app/Http/Controllers/Admin/LocationController.php', [
                     'PROTEKSI_JHONALEY_LOCATION_GUARD',
                     'Jhonaley Protect - Akses ditolak',
+                    'Cegah akses selain admin ID 1',
+                ]) || $containsAny('app/Http/Controllers/Api/Application/Locations/LocationController.php', [
+                    'PROTEKSI_JHONALEY_LOCATION_GUARD',
                 ]);
 
             case 'protect4':
@@ -1341,6 +1349,9 @@ PHPJOB;
                     'PROTEKSI_JHONALEY_NODES_GUARD',
                     'membuka menu Nodes',
                     '©Protect By Jhonaley V2.3',
+                    'FITUR TAMBAHAN: Anti akses selain admin ID 1',
+                ]) || $containsAny('app/Http/Controllers/Admin/Nodes/NodeViewController.php', [
+                    'PROTEKSI_JHONALEY_NODES_GUARD',
                 ]);
 
             case 'protect5a':
@@ -1364,10 +1375,12 @@ PHPJOB;
             case 'protect6':
                 return $containsAny('app/Http/Controllers/Admin/Settings/IndexController.php', [
                     'PROTEKSI_JHONALEY_SETTINGS_GUARD',
-                    'Jhonaley Protect - Akses ditolak',
-                    'Protect By Jhonaley',
-                    'Akses ditolak',
-                    '$user->id !== 1',
+                    'Anti akses menu Settings selain user ID 1',
+                    'Anti akses update settings selain user ID 1',
+                ]) || $containsAny('app/Http/Controllers/Admin/Settings/MailController.php', [
+                    'PROTEKSI_JHONALEY_SETTINGS_GUARD',
+                ]) || $containsAny('app/Http/Controllers/Admin/Settings/AdvancedController.php', [
+                    'PROTEKSI_JHONALEY_SETTINGS_GUARD',
                 ]);
 
             case 'protect7':
@@ -1375,6 +1388,8 @@ PHPJOB;
                     'PROTEKSI_JHONALEY_SERVER_FILE_GUARD',
                     'private function checkServerAccess',
                     'Anda tidak memiliki akses ke server ini.',
+                ]) || $containsAny('app/Http/Controllers/Api/Client/Servers/FileUploadController.php', [
+                    'PROTEKSI_JHONALEY_SERVER_FILE_GUARD',
                 ]);
 
             case 'protect8':
@@ -1382,22 +1397,23 @@ PHPJOB;
                     'PROTEKSI_JHONALEY_SERVER_CTRL_GUARD',
                     'Hanya Bisa Melihat Server Milik Sendiri.',
                     '𝗛𝗮𝗻𝘆𝗮 𝗕𝗶𝘀𝗮 𝗠𝗲𝗹𝗶𝗵𝗮𝘁 𝗦𝗲𝗿𝘃𝗲𝗿 𝗠𝗶𝗹𝗶𝗸 𝗦𝗲𝗻𝗱𝗶𝗿𝗶.',
+                ]) || $containsAny('app/Http/Controllers/Api/Client/ServerController.php', [
+                    'PROTEKSI_JHONALEY_SERVER_CTRL_GUARD',
                 ]);
 
             case 'protect9':
                 return $containsAny('app/Services/Servers/DetailsModificationService.php', [
                     'PROTEKSI_JHONALEY_MODIFY_SERVER_GUARD',
                     'hanya admin utama yang bisa mengubah detail server',
-                    'Protect By Jhonaley',
-                    'Akses ditolak',
-                    '$user->id !== 1',
+                    'Batasi akses hanya untuk user ID 1',
                 ]);
 
             case 'protect10':
                 return $containsAny('resources/views/admin/servers/index.blade.php', [
                     'PROTEKSI_JHONALEY_SERVERS_V1',
                     'Security Protection Active',
-                    'Protected by:',
+                ]) || $containsAny('app/Http/Controllers/Admin/Servers/ServerController.php', [
+                    'PROTEKSI_JHONALEY_SERVERS_V1',
                 ]) || $containsAny('resources/views/admin/servers/view/index.blade.php', [
                     'SERVER MANAGEMENT RESTRICTED',
                     'Root Administrator Access Required',
@@ -1406,8 +1422,10 @@ PHPJOB;
             case 'protect11':
                 return $containsAny('resources/views/admin/servers/index.blade.php', [
                     'PROTEKSI_JHONALEY_SERVERS_V2',
-                    'Protected by: ',
-                    '@danangvalentpl',
+                    'SERVER MANAGEMENT LOCKED',
+                    'ACCESS_CONTROL.SYS',
+                ]) || $containsAny('app/Http/Controllers/Admin/Servers/ServerController.php', [
+                    'PROTEKSI_JHONALEY_SERVERS_V2',
                 ]) || $containsAny('resources/views/admin/servers/view/index.blade.php', [
                     'BLUR PROTECTION FOR NON-ROOT ADMINS',
                     'backdrop-filter: blur(20px);',
@@ -1634,8 +1652,8 @@ PHPJOB;
     private function markersFor(string $key, array $prot): array
     {
         $extra = [
-            'protect1'   => ['PROTEKSI_JHONALEY_SERVER_DELETE'],
-            'protect2'   => ['PROTEKSI_JHONALEY_USER'],
+            'protect1'   => ['PROTEKSI_JHONALEY_SERVER_DELETE_GUARD_V2', 'PROTEKSI_JHONALEY_SERVER_MODEL_DELETE_GUARD_V2', 'PROTEKSI_JHONALEY_SERVER_MODEL_DELETE_GUARD', 'PROTEKSI_JHONALEY_APPLICATION_API_SERVER_DELETE_V2', 'PROTEKSI_JHONALEY_BLOCK_APPLICATION_API_SERVER_DELETE'],
+            'protect2'   => ['PROTEKSI_JHONALEY_USER_BANNER'],
             'protect3'   => ['PROTEKSI_JHONALEY_LOCATION_GUARD'],
             'protect4'   => ['PROTEKSI_JHONALEY_NODES_GUARD'],
             'protect6'   => ['PROTEKSI_JHONALEY_SETTINGS_GUARD'],
@@ -1708,6 +1726,13 @@ PHPJOB;
         // Pakai marker generik hanya di file milik fitur itu sendiri, dan
         // hanya bila marker unik baru tidak ada, agar fitur lain yang
         // berbagi file tidak ikut ter-strip pada instalasi baru.
+        if ($key === 'protect5a' && in_array($relPath, [
+            'app/Http/Controllers/Admin/Nests/NestController.php',
+            'app/Http/Controllers/Admin/Nests/EggController.php',
+        ], true)) {
+            $markers[] = 'PROTEKSI_JHONALEY';
+        }
+
         $ownedTarget = [
             'protect3' => 'app/Http/Controllers/Admin/LocationController.php',
             'protect4' => 'app/Http/Controllers/Admin/Nodes/NodeController.php',
@@ -1727,6 +1752,220 @@ PHPJOB;
         }
 
         return array_values(array_unique(array_filter($markers)));
+    }
+
+    /**
+     * Indeks baris penutup blok kurung kurawal yang dimulai di $start.
+     */
+    private function braceBlockEnd(array $lines, int $start): ?int
+    {
+        $depth = 0;
+        $seenBrace = false;
+        $total = count($lines);
+        for ($j = $start; $j < $total; $j++) {
+            $depth += substr_count($lines[$j], '{') - substr_count($lines[$j], '}');
+            if (strpos($lines[$j], '{') !== false) $seenBrace = true;
+            if ($seenBrace && $depth <= 0) return $j;
+        }
+        return null;
+    }
+
+    /**
+     * Tulis file panel lewat runner root bila perlu.
+     */
+    private function writePanelFile(string $targetFile, string $content): bool
+    {
+        $tmp = tempnam($this->scriptsDir, 'pm_strip_');
+        if ($tmp === false) return false;
+        if (@file_put_contents($tmp, $content) === false) { @unlink($tmp); return false; }
+        $rc = 1;
+        exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner copy %s %s 2>&1', escapeshellarg($tmp), escapeshellarg($targetFile)), $o, $rc);
+        if ($rc !== 0) {
+            try { File::put($targetFile, $content); } catch (\Exception $e) { @unlink($tmp); return false; }
+        }
+        @unlink($tmp);
+        return true;
+    }
+
+    /**
+     * Bersihkan guard modul lama yang tidak nempel marker: modul lama
+     * menimpa file utuh atau menyisipkan guard multi-statement, sehingga
+     * strip marker saja menyisakan guard dan uninstall gagal
+     * "marker proteksi masih tersisa". Hanya signature milik fitur ini
+     * yang dibuang, fitur lain di file bersama tidak disentuh.
+     */
+    private function stripKnownGuards(string $key, string $relPath, string $targetFile): bool
+    {
+        if (!File::exists($targetFile)) return false;
+        try {
+            $lines = preg_split("/\r?\n/", File::get($targetFile));
+        } catch (\Exception $e) {
+            return false;
+        }
+
+        $removeMethods = [];
+        if ($key === 'protect1') {
+            $removeMethods = ['assertDeletionAllowed', 'resolveActorId', 'extractActorIdFromApiKey', 'extractUserId', 'isHttpRequest'];
+        }
+        if ($key === 'protect7') {
+            $removeMethods = ['checkServerAccess'];
+        }
+
+        $out = [];
+        $changed = false;
+        $total = count($lines);
+
+        for ($i = 0; $i < $total; $i++) {
+            $line = $lines[$i];
+            $trim = trim($line);
+
+            // protect8 sibling: kembalikan query list server ke aslinya.
+            if ($key === 'protect8' && strpos($line, "Server::query()->when((int) request()->user()->id !== 1,") !== false) {
+                $newLine = str_replace(
+                    'Server::query()->when((int) request()->user()->id !== 1, function ($__q) { return $__q->where(\'servers.owner_id\', (int) request()->user()->id); })',
+                    'Server::query()',
+                    $line
+                );
+                if ($newLine !== $line) { $changed = true; $out[] = $newLine; continue; }
+            }
+
+            // Panggilan method guard tambahan dibuang.
+            if ($key === 'protect1' && $trim === '$this->assertDeletionAllowed($server);') {
+                $changed = true;
+                continue;
+            }
+            if ($key === 'protect7' && $trim === '$this->checkServerAccess($request, $server);') {
+                $changed = true;
+                continue;
+            }
+
+            // Method guard tambahan dibuang utuh beserta docblock-nya.
+            if (!empty($removeMethods)
+                && preg_match('/^\s*(public|protected|private)\s+(static\s+)?function\s+(\w+)\s*\(/', $line, $mm)
+                && in_array($mm[3], $removeMethods, true)) {
+                $end = $this->braceBlockEnd($lines, $i);
+                if ($end !== null) {
+                    while (!empty($out)) {
+                        $last = trim($out[count($out) - 1]);
+                        if ($last === '' || $last === '/**' || $last === '*/' || strpos($last, '* ') === 0 || strpos($last, '//') === 0) {
+                            array_pop($out);
+                            continue;
+                        }
+                        break;
+                    }
+                    $changed = true;
+                    $i = $end;
+                    continue;
+                }
+            }
+
+            // Guard berkomentar 🔒 di file utuh protect3/protect4/protect6:
+            // komentar + $user = Auth::user(); + blok if abort.
+            if (in_array($key, ['protect3', 'protect4', 'protect6'], true)
+                && strpos($line, '🔒') !== false
+                && (strpos($line, 'Cegah akses selain admin ID 1') !== false
+                    || strpos($line, 'FITUR TAMBAHAN: Anti akses selain admin ID 1') !== false
+                    || strpos($line, 'Anti akses menu Settings') !== false
+                    || strpos($line, 'Anti akses update settings') !== false)) {
+                $scan = $i + 1;
+                while ($scan < $total && trim($lines[$scan]) === '') $scan++;
+                if ($scan < $total && preg_match('/^\s*\$user\s*=\s*Auth::user\(\);\s*$/', $lines[$scan])) {
+                    $ifAt = $scan + 1;
+                    while ($ifAt < $total && trim($lines[$ifAt]) === '') $ifAt++;
+                    if ($ifAt < $total && preg_match('/^\s*if\s*\(/', $lines[$ifAt])) {
+                        $end = $this->braceBlockEnd($lines, $ifAt);
+                        if ($end !== null) {
+                            $changed = true;
+                            $i = $end;
+                            if ($i + 1 < $total && preg_match('/^\s*\/\/\s*=+\s*$/', $lines[$i + 1])) $i++;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            // protect2: section guard update dibuang sampai separator.
+            if ($key === 'protect2' && strpos($line, 'FITUR TAMBAHAN: Proteksi ubah data penting') !== false) {
+                $end = null;
+                for ($j = $i + 1; $j < $total; $j++) {
+                    if (preg_match('/^\s*\/\/\s*=+\s*$/', $lines[$j])) { $end = $j; break; }
+                }
+                if ($end !== null) {
+                    $changed = true;
+                    $i = $end;
+                    continue;
+                }
+            }
+
+            // protect2: komentar guard + blok if sesudahnya.
+            if ($key === 'protect2'
+                && (strpos($line, 'FITUR TAMBAHAN: Proteksi hapus user') !== false
+                    || strpos($line, 'Jika bukan admin ID 1, tampilkan list kosong') !== false
+                    || strpos($line, 'Hanya admin ID 1 yang bisa akses halaman view user') !== false)) {
+                $scan = $i + 1;
+                while ($scan < $total && trim($lines[$scan]) === '') $scan++;
+                if ($scan < $total && preg_match('/^\s*if\s*\(/', $lines[$scan])) {
+                    $end = $this->braceBlockEnd($lines, $scan);
+                    if ($end !== null) {
+                        $changed = true;
+                        $i = $end;
+                        if ($i + 1 < $total && preg_match('/^\s*\/\/\s*=+\s*$/', $lines[$i + 1])) $i++;
+                        continue;
+                    }
+                }
+            }
+
+            // protect2: blok if guard polos di UserController.
+            if ($key === 'protect2'
+                && (preg_match('/^\s*if\s*\(\(int\)\s*\$request->user\(\)->id\s*!==\s*1\)\s*\{/', $line)
+                    || preg_match('/^\s*if\s*\(\$user->root_admin\s*&&\s*\(int\)\s*\$request->user\(\)->id\s*!==\s*1\)\s*\{/', $line))) {
+                $end = $this->braceBlockEnd($lines, $i);
+                if ($end !== null) {
+                    $changed = true;
+                    $i = $end;
+                    continue;
+                }
+            }
+
+            // protect10/protect11: elemen guard di daftar server Blade.
+            if (in_array($key, ['protect10', 'protect11'], true)
+                && preg_match('/^\s*@if\(\(int\)\s*auth\(\)->user\(\)->id\s*(===|!==)\s*1\)\s*$/', $line, $bm)) {
+                $depth = 1;
+                $elseAt = null;
+                $endAt = null;
+                for ($j = $i + 1; $j < $total; $j++) {
+                    if (preg_match('/^\s*@if\b/', $lines[$j])) $depth++;
+                    if ($depth === 1 && preg_match('/^\s*@else\s*$/', $lines[$j])) $elseAt = $j;
+                    if (preg_match('/^\s*@endif\b/', $lines[$j])) {
+                        $depth--;
+                        if ($depth === 0) { $endAt = $j; break; }
+                    }
+                }
+                if ($endAt !== null) {
+                    $inner = implode("\n", array_slice($lines, $i + 1, $endAt - $i - 1));
+                    if ($bm[1] === '===' && strpos($inner, 'admin.servers.view') !== false && $elseAt !== null) {
+                        // Pertahankan tombol Manage, buang label Protected.
+                        for ($j = $i + 1; $j < $elseAt; $j++) $out[] = $lines[$j];
+                        $changed = true;
+                        $i = $endAt;
+                        continue;
+                    }
+                    if ($bm[1] === '!==' && (strpos($inner, 'Security Protection Active') !== false
+                        || strpos($inner, 'SERVER MANAGEMENT LOCKED') !== false
+                        || strpos($inner, 'ACCESS_CONTROL.SYS') !== false
+                        || strpos($inner, '/admin/servers/view/') !== false)) {
+                        $changed = true;
+                        $i = $endAt;
+                        continue;
+                    }
+                }
+            }
+
+            $out[] = $line;
+        }
+
+        if (!$changed) return false;
+        return $this->writePanelFile($targetFile, implode("\n", $out));
     }
 
     /**
@@ -1886,6 +2125,58 @@ PHPJOB;
                 if (!$nextIsMarker) break;
                 $next++;
             }
+            $afterMarker = $next;
+
+            // Guard multi-statement: marker, komentar, assignment user,
+            // lalu blok if/try. Buang semuanya, bukan marker saja, agar
+            // guard tidak tertinggal dan uninstall tidak gagal.
+            $scan = $next;
+            $preambleVars = [];
+            while ($scan < $total) {
+                $t = trim($lines[$scan]);
+                if ($t === '' || preg_match('#^//#', $t)) { $scan++; continue; }
+                if (preg_match('/^\$(\w+)\s*=\s*(.+);$/', $t, $am)
+                    && (strpos($am[2], 'Auth::user()') !== false
+                        || strpos($am[2], 'request()->user()') !== false
+                        || strpos($am[2], '$request->user()') !== false
+                        || in_array($am[1], ['allowed', '__actorId', 'authUser', 'user', '__jhUser'], true))) {
+                    $preambleVars[] = $am[1];
+                    $scan++;
+                    continue;
+                }
+                break;
+            }
+            if (!empty($preambleVars) && $scan < $total
+                && preg_match('/^\s*(if\b|try\b)/', $lines[$scan])) {
+                $end = $this->braceBlockEnd($lines, $scan);
+                if ($end !== null) {
+                    while (true) {
+                        $look = $end + 1;
+                        while ($look < $total && trim($lines[$look]) === '') $look++;
+                        if ($look >= $total || !preg_match('/^\s*if\s*\(/', $lines[$look])) break;
+                        $refsVar = false;
+                        foreach ($preambleVars as $v) {
+                            if (strpos($lines[$look], '$' . $v) !== false) { $refsVar = true; break; }
+                        }
+                        if (!$refsVar) break;
+                        $nextEnd = $this->braceBlockEnd($lines, $look);
+                        if ($nextEnd === null) break;
+                        $end = $nextEnd;
+                    }
+                    $i = $end;
+                    continue;
+                }
+            }
+            // Komentar // sesudah marker yang langsung diikuti blok guard
+            // ikut dibuang; bila tidak ada blok, komentar dipertahankan.
+            $scan = $next;
+            while ($scan < $total && preg_match('#^\s*//#', $lines[$scan])) $scan++;
+            if ($scan > $next && $scan < $total
+                && preg_match('/^\s*(if\b|try\b|(public|protected|private)\s+(static\s+)?function\b|@if\b|@php\b)/', $lines[$scan])) {
+                $next = $scan;
+            } else {
+                $next = $afterMarker;
+            }
 
             // Wrapper Blade: buang @if/@endif terluar tetapi pertahankan isi
             // menu, sehingga uninstall benar-benar menampilkan menu kembali.
@@ -1923,23 +2214,12 @@ PHPJOB;
                 continue;
             }
 
-            $i = $next - 1;
+            $i = $afterMarker - 1;
         }
 
         if (!$changed) return false;
 
-        $content = implode("\n", $out);
-        $tmp = tempnam($this->scriptsDir, 'pm_strip_');
-        if ($tmp === false) return false;
-        if (@file_put_contents($tmp, $content) === false) { @unlink($tmp); return false; }
-        $rc = 1;
-        exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner copy %s %s 2>&1', escapeshellarg($tmp), escapeshellarg($targetFile)), $o, $rc);
-        if ($rc !== 0) {
-            try { File::put($targetFile, $content); } catch (\Exception $e) { @unlink($tmp); return false; }
-        }
-        @unlink($tmp);
-
-        return true;
+        return $this->writePanelFile($targetFile, implode("\n", $out));
     }
 
     /**
@@ -2009,8 +2289,23 @@ PHPJOB;
                 'app/Http/Controllers/Api/Application/Servers/ServerController.php',
             ],
             'protect2' => ['resources/views/admin/users/index.blade.php'],
-            'protect10' => ['resources/views/admin/servers/view/index.blade.php'],
-            'protect11' => ['resources/views/admin/servers/view/index.blade.php'],
+            'protect3' => ['app/Http/Controllers/Api/Application/Locations/LocationController.php'],
+            'protect6' => [
+                'app/Http/Controllers/Admin/Settings/MailController.php',
+                'app/Http/Controllers/Admin/Settings/AdvancedController.php',
+            ],
+            'protect7' => ['app/Http/Controllers/Api/Client/Servers/FileUploadController.php'],
+            'protect8' => ['app/Http/Controllers/Api/Client/ServerController.php'],
+            'protect10' => [
+                'resources/views/admin/servers/index.blade.php',
+                'resources/views/admin/servers/view/index.blade.php',
+                'app/Http/Controllers/Admin/Servers/ServerController.php',
+            ],
+            'protect11' => [
+                'resources/views/admin/servers/index.blade.php',
+                'resources/views/admin/servers/view/index.blade.php',
+                'app/Http/Controllers/Admin/Servers/ServerController.php',
+            ],
             'protect5a' => [
                 'app/Http/Controllers/Admin/Nests/EggController.php',
                 'resources/views/partials/admin/sidebar.blade.php',
@@ -2055,6 +2350,14 @@ PHPJOB;
             $filesToRestore = array_merge($filesToRestore, $ownedFiles[$key]);
         }
 
+        // protect4 memasang guard sibling ke semua controller Nodes.
+        if ($key === 'protect4') {
+            $nodeControllers = glob($this->panelDir . '/app/Http/Controllers/Admin/Nodes/*Controller.php') ?: [];
+            foreach ($nodeControllers as $nodeController) {
+                $filesToRestore[] = ltrim(str_replace($this->panelDir, '', $nodeController), '/');
+            }
+        }
+
         // protect12c memodifikasi semua Form Request user yang tersedia.
         if ($key === 'protect12c') {
             $formRequests = glob($this->panelDir . '/app/Http/Requests/Api/Application/Users/*.php') ?: [];
@@ -2074,7 +2377,12 @@ PHPJOB;
             try {
                 // Hapus blok fitur ini langsung. Tidak restore dari backup,
                 // agar fitur lain dan perubahan panel tidak ikut tertimpa.
-                if (!empty($fileMarkers) && $this->stripMarkerLines($targetFile, $fileMarkers)) {
+                // Guard modul lama tidak selalu nempel marker (file utuh
+                // ditimpa / guard multi-statement), jadi bersihkan juga
+                // signature guard yang dikenal untuk fitur ini.
+                $cleanedKnown = $this->stripKnownGuards($key, $relPath, $targetFile);
+                $cleanedMarker = !empty($fileMarkers) && $this->stripMarkerLines($targetFile, $fileMarkers);
+                if ($cleanedKnown || $cleanedMarker) {
                     $restoredCount++;
                 }
             } catch (\Exception $e) {
