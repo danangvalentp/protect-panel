@@ -1929,7 +1929,7 @@ PHPJOB;
 
             // protect10/protect11: elemen guard di daftar server Blade.
             if (in_array($key, ['protect10', 'protect11'], true)
-                && preg_match('/^\s*@if\(\(int\)\s*auth\(\)->user\(\)->id\s*(===|!==)\s*1\)\s*$/', $line, $bm)) {
+                && preg_match('/^\s*@if\(\(int\)\s*auth\(\)->user\(\)\??->id\s*(===|!==)\s*1\)\s*$/', $line, $bm)) {
                 $depth = 1;
                 $elseAt = null;
                 $endAt = null;
@@ -2382,6 +2382,42 @@ PHPJOB;
                 // signature guard yang dikenal untuk fitur ini.
                 $cleanedKnown = $this->stripKnownGuards($key, $relPath, $targetFile);
                 $cleanedMarker = !empty($fileMarkers) && $this->stripMarkerLines($targetFile, $fileMarkers);
+                // Blade daftar server yang tertinggal sesudah uninstall
+                // protect10/11 jangan sampai error 500 saat pencarian:
+                // relasi kosong dan value filter dibuat aman.
+                if (in_array($key, ['protect10', 'protect11'], true)
+                    && $relPath === 'resources/views/admin/servers/index.blade.php'
+                    && File::exists($targetFile)) {
+                    $blade = File::get($targetFile);
+                    $fixedBlade = str_replace(
+                        [
+                            'name="query"',
+                            'value="{{ request()->input(\'query\') }}"',
+                            'value="{{ request()->input(\'filter.*\') }}"',
+                            '$servers->appends([\'query\' => Request::input(\'query\')])->render()',
+                            '$server->user->username',
+                            '$server->node->name',
+                            '$server->allocation->alias',
+                            '$server->allocation->port',
+                            'auth()->user()->id',
+                        ],
+                        [
+                            'name="filter[*]"',
+                            'value="{{ is_string(request()->input(\'filter.*\')) ? request()->input(\'filter.*\') : \'\' }}"',
+                            'value="{{ is_string(request()->input(\'filter.*\')) ? request()->input(\'filter.*\') : \'\' }}"',
+                            '$servers->withQueryString()->render()',
+                            '$server->user?->username',
+                            '$server->node?->name',
+                            '$server->allocation?->alias',
+                            '$server->allocation?->port',
+                            'auth()->user()?->id',
+                        ],
+                        $blade
+                    );
+                    if ($fixedBlade !== $blade && $this->writePanelFile($targetFile, $fixedBlade)) {
+                        $cleanedKnown = true;
+                    }
+                }
                 if ($cleanedKnown || $cleanedMarker) {
                     $restoredCount++;
                 }
@@ -3327,6 +3363,40 @@ SIDEBAREOF
             echo '   @endif'
         fi
     fi
+fi
+
+# Hotfix search server 500: blade daftar server lama bisa error saat
+# pencarian (relasi user/node/allocation kosong, value filter bukan string,
+# atau form lama name="query"). Perbaiki di tempat, backup dulu bila berubah.
+SERVERS_INDEX_BLADE="$PANEL_DIR/resources/views/admin/servers/index.blade.php"
+if [ -f "$SERVERS_INDEX_BLADE" ] && grep -q "Search Servers" "$SERVERS_INDEX_BLADE"; then
+    python3 - "$SERVERS_INDEX_BLADE" "$TIMESTAMP" <<'PYSEARCH500'
+import shutil, sys
+path, ts = sys.argv[1], sys.argv[2]
+with open(path, encoding='utf-8') as f:
+    c = f.read()
+orig = c
+c = c.replace('name="query"', 'name="filter[*]"')
+c = c.replace("value=\"{{ request()->input('query') }}\"",
+              "value=\"{{ is_string(request()->input('filter.*')) ? request()->input('filter.*') : '' }}\"")
+c = c.replace("value=\"{{ request()->input('filter.*') }}\"",
+              "value=\"{{ is_string(request()->input('filter.*')) ? request()->input('filter.*') : '' }}\"")
+c = c.replace("$servers->appends(['query' => Request::input('query')])->render()",
+              "$servers->withQueryString()->render()")
+for a, b in [
+    ('$server->user->username', '$server->user?->username'),
+    ('$server->node->name', '$server->node?->name'),
+    ('$server->allocation->alias', '$server->allocation?->alias'),
+    ('$server->allocation->port', '$server->allocation?->port'),
+    ('auth()->user()->id', 'auth()->user()?->id'),
+]:
+    c = c.replace(a, b)
+if c != orig:
+    shutil.copy2(path, path + '.bak_search500_' + ts)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(c)
+    print('✅ Hotfix search server diterapkan ke daftar server')
+PYSEARCH500
 fi
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
