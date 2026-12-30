@@ -1787,6 +1787,81 @@ PHPJOB;
         return true;
     }
 
+    private function phpSyntaxOk(string $content): bool
+    {
+        try {
+            token_get_all($content, TOKEN_PARSE);
+            return true;
+        } catch (\ParseError $e) {
+            return false;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private function bladeBalance(string $content): array
+    {
+        $pairs = [
+            'if' => 'endif', 'foreach' => 'endforeach', 'forelse' => 'endforelse',
+            'for' => 'endfor', 'while' => 'endwhile', 'section' => 'endsection',
+            'php' => 'endphp', 'auth' => 'endauth', 'guest' => 'endguest',
+            'isset' => 'endisset', 'empty' => 'endempty', 'switch' => 'endswitch',
+            'component' => 'endcomponent', 'slot' => 'endslot', 'push' => 'endpush',
+            'prepend' => 'endprepend', 'once' => 'endonce', 'verbatim' => 'endverbatim',
+            'can' => 'endcan', 'cannot' => 'endcannot', 'canany' => 'endcanany',
+            'error' => 'enderror', 'env' => 'endenv', 'production' => 'endproduction',
+            'hasSection' => 'endif', 'sectionMissing' => 'endif',
+        ];
+        $counts = [];
+        foreach (array_unique(array_merge(array_keys($pairs), array_values($pairs))) as $name) {
+            $counts[$name] = 0;
+        }
+        $lines = preg_split("/\r?\n/", $content) ?: [];
+        foreach ($lines as $line) {
+            if (preg_match('/@section\s*\([^,)]*\)\s*$/', trim($line))) {
+                continue;
+            }
+            if (preg_match('/@section\s*\(.*,.*\)/', $line)) {
+                continue;
+            }
+            if (preg_match('/@php\s*\(/', $line)) {
+                continue;
+            }
+            foreach ($counts as $name => $v) {
+                $counts[$name] += preg_match_all('/@' . $name . '\b/', $line);
+            }
+        }
+        $bad = [];
+        foreach ($pairs as $open => $close) {
+            if ($open === 'hasSection' || $open === 'sectionMissing') continue;
+            if (($counts[$open] ?? 0) !== ($counts[$close] ?? 0)) {
+                $bad[] = $open . '/' . $close;
+            }
+        }
+        if (substr_count($content, '{{') !== substr_count($content, '}}')) $bad[] = '{{ }}';
+        if (substr_count($content, '{!!') !== substr_count($content, '!!}')) $bad[] = '{!! !!}';
+        return $bad;
+    }
+
+    private function uninstallResultValid(string $relPath, string $before, string $after): ?string
+    {
+        if (substr($relPath, -10) === '.blade.php') {
+            $badBefore = $this->bladeBalance($before);
+            $badAfter = $this->bladeBalance($after);
+            $newBad = array_values(array_diff($badAfter, $badBefore));
+            if (!empty($newBad)) {
+                return 'tampilan tidak seimbang (' . implode(', ', $newBad) . ')';
+            }
+            return null;
+        }
+        if (substr($relPath, -4) === '.php') {
+            if ($this->phpSyntaxOk($before) && !$this->phpSyntaxOk($after)) {
+                return 'syntax PHP rusak';
+            }
+        }
+        return null;
+    }
+
     /**
      * Bersihkan guard modul lama yang tidak nempel marker: modul lama
      * menimpa file utuh atau menyisipkan guard multi-statement, sehingga
@@ -2374,6 +2449,7 @@ PHPJOB;
         foreach ($filesToRestore as $relPath) {
             $targetFile = $this->panelDir . '/' . $relPath;
             $fileMarkers = $this->markersForFile($key, $relPath, $featureMarkers);
+            $beforeContent = File::exists($targetFile) ? File::get($targetFile) : null;
             try {
                 // Hapus blok fitur ini langsung. Tidak restore dari backup,
                 // agar fitur lain dan perubahan panel tidak ikut tertimpa.
@@ -2418,6 +2494,18 @@ PHPJOB;
                         $cleanedKnown = true;
                     }
                 }
+                if (($cleanedKnown || $cleanedMarker) && $beforeContent !== null && File::exists($targetFile)) {
+                    $afterContent = File::get($targetFile);
+                    if ($afterContent !== $beforeContent) {
+                        $invalid = $this->uninstallResultValid($relPath, $beforeContent, $afterContent);
+                        if ($invalid !== null) {
+                            $this->writePanelFile($targetFile, $beforeContent);
+                            $errors[] = $relPath . ': hasil uninstall ' . $invalid . ', file dikembalikan seperti semula';
+                            $cleanedKnown = false;
+                            $cleanedMarker = false;
+                        }
+                    }
+                }
                 if ($cleanedKnown || $cleanedMarker) {
                     $restoredCount++;
                 }
@@ -2433,12 +2521,18 @@ PHPJOB;
         // Middleware hanya milik protect12c; protect14 tidak menyentuhnya.
         // Kernel.php ikut dibersihkan dari daftar file protect12c di atas.
         if ($key === 'protect12c') {
+            $kernelFile = $this->panelDir . '/app/Http/Kernel.php';
+            $kernelContent = File::exists($kernelFile) ? File::get($kernelFile) : '';
             foreach (['ProtectAdminUser.php', 'ProtectAdminOneApi.php'] as $middlewareName) {
                 $mw = $this->panelDir . '/app/Http/Middleware/' . $middlewareName;
-                if (File::exists($mw)) {
-                    exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner remove %s 2>&1', escapeshellarg($mw)));
-                    if (File::exists($mw)) { @unlink($mw); }
+                if (!File::exists($mw)) continue;
+                $className = substr($middlewareName, 0, -4);
+                if (strpos($kernelContent, $className) !== false) {
+                    $errors[] = 'app/Http/Kernel.php: masih merujuk ' . $className . ', middleware tidak dihapus agar panel tidak error 500';
+                    continue;
                 }
+                exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner remove %s 2>&1', escapeshellarg($mw)));
+                if (File::exists($mw)) { @unlink($mw); }
             }
         }
 
@@ -3398,6 +3492,94 @@ if c != orig:
     print('✅ Hotfix search server diterapkan ke daftar server')
 PYSEARCH500
 fi
+
+# Hotfix pemulihan panel 500 sesudah bulk uninstall fitur Protect:
+# rujukan middleware yatim di Kernel, file syntax rusak yang punya backup
+# valid, dan cache view/config basi dibersihkan sebelum cek boot panel.
+python3 - "$PANEL_DIR" "$TIMESTAMP" <<'PYRECOVER500'
+import glob, os, re, shutil, subprocess, sys
+panel, ts = sys.argv[1], sys.argv[2]
+
+def read(path):
+    try:
+        with open(path, encoding='utf-8', errors='ignore') as f:
+            return f.read()
+    except OSError:
+        return ''
+
+def backup(path):
+    try:
+        shutil.copy2(path, path + '.bak_500fix_' + ts)
+    except OSError:
+        pass
+
+kernel = os.path.join(panel, 'app/Http/Kernel.php')
+if os.path.isfile(kernel):
+    c = read(kernel)
+    orig = c
+    for cls in ('ProtectAdminUser', 'ProtectAdminOneApi'):
+        mw = os.path.join(panel, 'app/Http/Middleware', cls + '.php')
+        if cls in c and not os.path.isfile(mw):
+            c = '\n'.join(line for line in c.split('\n') if cls not in line)
+            print('Hotfix 500: rujukan middleware yatim ' + cls + ' dibuang dari Kernel')
+    if c != orig:
+        backup(kernel)
+        with open(kernel, 'w', encoding='utf-8') as f:
+            f.write(c)
+
+def php_ok(path):
+    try:
+        r = subprocess.run(['php', '-l', path], capture_output=True, timeout=20)
+        return r.returncode == 0
+    except Exception:
+        return True
+
+known = [
+    'app/Http/Kernel.php',
+    'app/Models/Server.php', 'app/Models/User.php',
+    'app/Services/Servers/ServerDeletionService.php',
+    'app/Services/Servers/DetailsModificationService.php',
+    'app/Services/Users/UserCreationService.php',
+    'app/Services/Users/UserUpdateService.php',
+    'app/Services/Users/UserDeletionService.php',
+]
+candidates = set()
+for rel in known:
+    candidates.add(os.path.join(panel, rel))
+for base in ('app/Http/Controllers', 'app/Http/Requests', 'app/Http/Middleware'):
+    for path in glob.glob(os.path.join(panel, base, '**', '*.php'), recursive=True):
+        if '.bak' in path:
+            continue
+        c = read(path)
+        if 'PROTEKSI_' in c or 'ProtectAdmin' in c:
+            candidates.add(path)
+
+for path in sorted(candidates):
+    if not os.path.isfile(path) or php_ok(path):
+        continue
+    backups = sorted(
+        [b for b in glob.glob(path + '.bak*') if os.path.isfile(b)],
+        key=lambda b: os.path.getmtime(b), reverse=True)
+    restored = False
+    for b in backups:
+        if php_ok(b):
+            backup(path)
+            shutil.copy2(b, path)
+            print('Hotfix 500: file syntax rusak dipulihkan dari backup valid: ' + os.path.relpath(path, panel))
+            restored = True
+            break
+    if not restored:
+        print('Peringatan 500: file syntax rusak tanpa backup valid: ' + os.path.relpath(path, panel))
+
+for pattern in ('storage/framework/views/*.php', 'bootstrap/cache/config.php',
+                'bootstrap/cache/routes-v7.php', 'bootstrap/cache/events.php'):
+    for path in glob.glob(os.path.join(panel, pattern)):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+print('Hotfix 500: cache view/config basi dibersihkan')
+PYRECOVER500
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # BAGIAN 6: Clear Cache
