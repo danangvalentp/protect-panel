@@ -1554,7 +1554,7 @@ PHPJOB;
     }
 
     /**
-     * Uninstall proteksi (restore dari backup)
+     * Uninstall proteksi (hapus blok langsung, tanpa restore backup)
      */
     public function uninstall(Request $request)
     {
@@ -1574,14 +1574,14 @@ PHPJOB;
         $this->queueLaravelCacheClear();
 
         if (!empty($res['errors'])) {
-            return redirect()->route('admin.protect-manager')->with('error', '❌ Gagal restore: ' . implode(', ', $res['errors']));
+            return redirect()->route('admin.protect-manager')->with('error', '❌ Gagal uninstall: ' . implode(', ', $res['errors']));
         }
 
-        return redirect()->route('admin.protect-manager')->with('success', "✅ {$res['name']} berhasil di-uninstall! ({$res['restored']} file di-restore)");
+        return redirect()->route('admin.protect-manager')->with('success', "✅ {$res['name']} berhasil di-uninstall! (blok dihapus dari {$res['restored']} file)");
     }
 
     /**
-     * Bulk uninstall: restore beberapa proteksi sekaligus dari backup.
+     * Bulk uninstall: hapus blok beberapa proteksi sekaligus.
      */
     public function bulkUninstall(Request $request)
     {
@@ -1610,9 +1610,9 @@ PHPJOB;
                 $failed = true;
                 $results[] = "❌ {$res['name']}: " . implode(', ', $res['errors']);
             } elseif ($res['restored'] > 0) {
-                $results[] = "✅ {$res['name']}: {$res['restored']} file di-restore";
+                $results[] = "✅ {$res['name']}: blok dihapus dari {$res['restored']} file";
             } else {
-                $results[] = "⚠️ {$res['name']}: tidak ada backup ditemukan";
+                $results[] = "⚠️ {$res['name']}: tidak ada blok ditemukan";
             }
         }
 
@@ -1730,48 +1730,8 @@ PHPJOB;
     }
 
     /**
-     * Restore satu file dari backup terbersih yang tersedia.
-     */
-    private function restoreSingleFile(string $targetFile, array $featureMarkers = []): bool
-    {
-        $dir = dirname($targetFile);
-        $basename = basename($targetFile);
-        $backups = glob($dir . '/' . $basename . '.bak_*');
-        if (empty($backups)) return false;
-
-        // Ambil backup terbaru sebelum fitur ini dipasang. Jangan kembali ke
-        // backup tertua karena bisa menghidupkan versi lama atau menghapus
-        // perubahan/proteksi lain yang tidak dipilih.
-        rsort($backups);
-        $cleanBackup = null;
-        foreach ($backups as $bak) {
-            if (!File::exists($bak)) continue;
-            $bakContent = File::get($bak);
-            $isClean = true;
-            foreach ($featureMarkers as $m) {
-                if (strpos($bakContent, $m) !== false) { $isClean = false; break; }
-            }
-            if ($isClean) { $cleanBackup = $bak; break; }
-        }
-        if (!$cleanBackup) $cleanBackup = $backups[0];
-
-        $cpOutput = [];
-        $cpReturn = 1;
-        exec(sprintf('sudo -n /usr/local/sbin/pterodactyl-protect-runner copy %s %s 2>&1', escapeshellarg($cleanBackup), escapeshellarg($targetFile)), $cpOutput, $cpReturn);
-        if ($cpReturn === 0) {
-            return true;
-        }
-
-        try {
-            File::copy($cleanBackup, $targetFile);
-            return true;
-        } catch (\Exception $e) {
-            return false;
-        }
-    }
-
-    /**
-     * Buang blok guard berdasarkan marker (dipakai kalau backup bersih tidak ada).
+     * Buang blok guard berdasarkan marker. Uninstall fitur selalu hapus
+     * blok langsung, tidak pernah restore dari backup.
      */
     private function stripMarkerLines(string $targetFile, array $markers): bool
     {
@@ -2021,17 +1981,7 @@ PHPJOB;
                 }
                 if (!$hit) continue;
 
-                $done = $this->restoreSingleFile($path, $markers);
-                $after = @file_get_contents($path);
-                $still = false;
-                if ($after !== false) {
-                    foreach ($markers as $m) {
-                        if (strpos($after, $m) !== false) { $still = true; break; }
-                    }
-                }
-                if ($still) {
-                    $done = $this->stripMarkerLines($path, $markers) || $done;
-                }
+                $done = $this->stripMarkerLines($path, $markers);
                 if ($done) $cleaned++;
             }
         }
@@ -2040,7 +1990,8 @@ PHPJOB;
     }
 
     /**
-     * Restore satu proteksi dari backup. Mengembalikan ['restored','errors','name']
+     * Uninstall satu proteksi dengan menghapus bloknya langsung.
+     * Mengembalikan ['restored','errors','name']
      */
     private function restoreProtection(string $key, array &$config): array
     {
@@ -2121,13 +2072,10 @@ PHPJOB;
             $targetFile = $this->panelDir . '/' . $relPath;
             $fileMarkers = $this->markersForFile($key, $relPath, $featureMarkers);
             try {
-                // Lepas guard fitur ini saja dulu agar fitur lain yang berbagi
-                // file yang sama tidak ikut terhapus oleh restore backup utuh.
+                // Hapus blok fitur ini langsung. Tidak restore dari backup,
+                // agar fitur lain dan perubahan panel tidak ikut tertimpa.
                 if (!empty($fileMarkers) && $this->stripMarkerLines($targetFile, $fileMarkers)) {
                     $restoredCount++;
-                } elseif ($this->restoreSingleFile($targetFile, $fileMarkers)) {
-                    $restoredCount++;
-                    $this->stripMarkerLines($targetFile, $fileMarkers);
                 }
             } catch (\Exception $e) {
                 $errors[] = $relPath . ': ' . $e->getMessage();
@@ -2139,7 +2087,7 @@ PHPJOB;
         // yang menyebabkan 500 di tengah request bulk uninstall.
 
         // Middleware hanya milik protect12c; protect14 tidak menyentuhnya.
-        // Kernel.php ikut direstore dari daftar file protect12c di atas.
+        // Kernel.php ikut dibersihkan dari daftar file protect12c di atas.
         if ($key === 'protect12c') {
             foreach (['ProtectAdminUser.php', 'ProtectAdminOneApi.php'] as $middlewareName) {
                 $mw = $this->panelDir . '/app/Http/Middleware/' . $middlewareName;
@@ -2162,7 +2110,7 @@ PHPJOB;
         // Jangan laporkan sukses palsu. Jika marker masih ada, pengguna perlu
         // melihat file mana yang gagal dipulihkan daripada status tetap Aktif.
         if ($this->checkInstalled($key, $prot)) {
-            $errors[] = 'marker proteksi masih tersisa setelah restore';
+            $errors[] = 'marker proteksi masih tersisa setelah blok dihapus';
         }
 
         return ['restored' => $restoredCount, 'errors' => $errors, 'name' => $prot['name'] ?? $key];
@@ -2634,7 +2582,7 @@ cat > "$VIEW_PATH" << 'VIEWEOF'
     <form id="bulkInstallForm" action="{{ route('admin.protect-manager.bulk-install') }}" method="POST">
         @csrf
     </form>
-    <form id="bulkUninstallForm" action="{{ route('admin.protect-manager.bulk-uninstall') }}" method="POST" onsubmit="return confirm('Uninstall semua proteksi yang dicentang? File akan direstore dari backup.');">
+    <form id="bulkUninstallForm" action="{{ route('admin.protect-manager.bulk-uninstall') }}" method="POST" onsubmit="return confirm('Uninstall semua proteksi yang dicentang? Blok proteksi akan dihapus langsung.');">
         @csrf
     </form>
 
@@ -2683,7 +2631,7 @@ cat > "$VIEW_PATH" << 'VIEWEOF'
                 <form action="{{ route('admin.protect-manager.uninstall') }}" method="POST" style="display:inline;" onclick="event.stopPropagation()">
                     @csrf
                     <input type="hidden" name="protection_key" value="{{ $key }}">
-                    <button type="submit" class="pm-btn-sm uninstall" onclick="return confirm({{ \Illuminate\Support\Js::from('Uninstall ' . $prot['name'] . '? Ini akan restore dari backup.') }})">Uninstall</button>
+                    <button type="submit" class="pm-btn-sm uninstall" onclick="return confirm({{ \Illuminate\Support\Js::from('Uninstall ' . $prot['name'] . '? Blok proteksi akan dihapus langsung.') }})">Uninstall</button>
                 </form>
                 @endif
             </div>
